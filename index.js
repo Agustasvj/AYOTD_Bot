@@ -7,6 +7,7 @@ const {
 } = require('@whiskeysockets/baileys');
 const fs = require('fs');
 const path = require('path');
+const http = require('http');
 const P = require('pino');
 const { readEnv } = require('./lib/database');
 const { sms } = require('./lib/msg');
@@ -17,6 +18,7 @@ global.startTime = Date.now();
 
 // Load plugins
 require('./plugins/vv');
+require('./plugins/alive');
 
 if (!config.SESSION_ID) throw new Error('Please set your SESSION_ID in Heroku config vars.');
 if (!config.OWNER_NUMBER) console.warn('WARNING: OWNER_NUMBER not set. Owner commands will fail.');
@@ -193,3 +195,14 @@ ________________________
 }
 
 setTimeout(() => connectToWA(), 4000);
+
+// Minimal HTTP health server for Render Web Service
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/plain' });
+  res.end('MBUVI MD running');
+});
+
+const PORT = process.env.PORT || 10000;
+server.listen(PORT, () => {
+  console.log(`HTTP server listening on ${PORT}`);
+});
