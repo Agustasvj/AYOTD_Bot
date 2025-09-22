@@ -1,0 +1,21 @@
+{
+  "name": "mbuvi-md",
+  "author": "cheekydavy",
+  "version": "1.0.3",
+  "main": "index.js",
+  "license": "MIT",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "github:cheekydavy/bail",
+    "pino": "^8.0.0"
+  },
+  "files": [
+    "index.js",
+    "config.js",
+    "command.js",
+    "lib/",
+    "temp/"
+  ]
+}
