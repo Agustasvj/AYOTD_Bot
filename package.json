@@ -7,15 +7,20 @@
   "scripts": {
     "start": "node index.js"
   },
+  "engines": {
+    "node": "18.x"
+  },
   "dependencies": {
     "@whiskeysockets/baileys": "github:cheekydavy/bail",
-    "pino": "^8.0.0"
+    "pino": "^8.0.0",
+    "jimp": "^0.16.13"
   },
   "files": [
     "index.js",
     "config.js",
     "command.js",
     "lib/",
+    "plugins/",
     "temp/"
   ]
 }
