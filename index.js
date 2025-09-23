@@ -16,9 +16,13 @@ const { commands } = require('./command');
 
 global.startTime = Date.now();
 
+// In-memory cache for recent messages (by message ID)
+const recentMessages = new Map(); // key.id -> { from, sender, content, ts }
+
 // Load plugins
 require('./plugins/vv');
 require('./plugins/alive');
+require('./plugins/anti');
 
 if (!config.SESSION_ID) throw new Error('Please set your SESSION_ID in Heroku config vars.');
 if (!config.OWNER_NUMBER) console.warn('WARNING: OWNER_NUMBER not set. Owner commands will fail.');
@@ -115,6 +119,7 @@ ________________________
 
   conn.ev.on('creds.update', saveCreds);
 
+  // Capture normal messages into cache for anti-delete/edit
   conn.ev.on('messages.upsert', async (mek) => {
     const msg = mek.messages[0];
 
@@ -149,6 +154,24 @@ ________________________
     }
 
     if (!msg.message || msg.key.remoteJid === 'status@broadcast') return;
+
+    // Cache message content (plain text only for light footprint)
+    const keyId = msg.key.id;
+    if (keyId) {
+      const body = msg.message.conversation || msg.message.extendedTextMessage?.text || '';
+      recentMessages.set(keyId, {
+        from: msg.key.remoteJid,
+        sender: msg.key.fromMe ? conn.user.id : msg.key.participant || msg.key.remoteJid,
+        content: body,
+        ts: Date.now(),
+        isGroup: (msg.key.remoteJid || '').endsWith('@g.us')
+      });
+      // Keep cache small
+      if (recentMessages.size > 500) {
+        const firstKey = recentMessages.keys().next().value;
+        recentMessages.delete(firstKey);
+      }
+    }
 
     const m = msg;
     const from = msg.key.remoteJid;
@@ -190,6 +213,45 @@ ________________________
     } catch (e) {
       console.error(`[Command Error] ${command}: ${e.message}`);
       await reply(`❌ Error: ${e.message}`);
+    }
+  });
+
+  // Anti-delete: message deleted updates
+  conn.ev.on('messages.update', (updates) => {
+    for (const update of updates) {
+      if (!update || !update.key || !update.key.id) continue;
+      const cached = recentMessages.get(update.key.id);
+      if (!cached) continue;
+
+      // Detect deletion
+      if (update.update && update.update.message === null) {
+        const isGroup = cached.isGroup;
+        const scope = global.ANTI?.antidelete?.scope || 'both';
+        const enabled = !!global.ANTI?.antidelete?.enabled;
+        if (!enabled) continue;
+        if ((scope === 'dm' && isGroup) || (scope === 'group' && !isGroup)) continue;
+        const to = cached.from;
+        const senderNum = (cached.sender || '').split('@')[0].split(':')[0];
+        const text = `Recovered a deleted message\nFrom: ${senderNum}\nContent: ${cached.content || '(non-text or empty)'}`;
+        conn.sendMessage(to, { text }).catch(() => {});
+      }
+
+      // Detect edit (if any textual content change present)
+      if (update.update && update.update.message) {
+        const isGroup = cached.isGroup;
+        const scope = global.ANTI?.antiedit?.scope || 'both';
+        const enabled = !!global.ANTI?.antiedit?.enabled;
+        if (!enabled) continue;
+        if ((scope === 'dm' && isGroup) || (scope === 'group' && !isGroup)) continue;
+        const newBody = update.update.message.conversation || update.update.message.extendedTextMessage?.text || '';
+        if (newBody && newBody !== cached.content) {
+          const to = cached.from;
+          const senderNum = (cached.sender || '').split('@')[0].split(':')[0];
+          const text = `Edited message detected\nFrom: ${senderNum}\nBefore: ${cached.content || '(empty)'}\nAfter: ${newBody}`;
+          conn.sendMessage(to, { text }).catch(() => {});
+          cached.content = newBody; // update cache
+        }
+      }
     }
   });
 }
