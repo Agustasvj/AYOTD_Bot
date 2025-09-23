@@ -226,7 +226,7 @@ ________________________
       const isGroup = cached.isGroup;
       const debugAnti = process.env.DEBUG_ANTI === 'true';
       if (debugAnti) {
-        try { console.log('[ANTI DEBUG] messages.update:', JSON.stringify(update)); } catch {}
+        try { console.log('[ANTI DEBUG] messages.update raw:', JSON.stringify(update)); } catch {}
       }
 
       // Detect deletion (message becomes null)
@@ -241,20 +241,37 @@ ________________________
         }
       }
 
-      // Detect edit (text changed)
-      const newMsgContainer = update.message || (update.update && update.update.message) || null;
-      if (newMsgContainer) {
-        const newBody = newMsgContainer.conversation || newMsgContainer.extendedTextMessage?.text || '';
-        if (typeof newBody === 'string' && newBody.length > 0 && newBody !== cached.content) {
-          const scope = global.ANTI?.antiedit?.scope || 'both';
-          const enabled = !!global.ANTI?.antiedit?.enabled;
-          if (enabled && !((scope === 'dm' && isGroup) || (scope === 'group' && !isGroup))) {
-            const to = cached.from;
-            const senderNum = (cached.sender || '').split('@')[0].split(':')[0];
-            const text = `Edited message detected\nFrom: ${senderNum}\nBefore: ${cached.content || '(empty)'}\nAfter: ${newBody}`;
-            conn.sendMessage(to, { text }).catch(() => {});
-            cached.content = newBody; // update cache
-          }
+      // Detect edit (broader search for new text)
+      const containers = [
+        update.message,
+        update.update && update.update.message,
+        update.message && update.message.message,
+        update.message && update.message.editedMessage && update.message.editedMessage.message,
+        update.update && update.update.message && update.update.message.editedMessage && update.update.message.editedMessage.message
+      ].filter(Boolean);
+
+      let newBody = '';
+      for (const c of containers) {
+        const candidate = c.conversation || (c.extendedTextMessage && c.extendedTextMessage.text) || '';
+        if (candidate && typeof candidate === 'string') {
+          newBody = candidate;
+          break;
+        }
+      }
+
+      if (debugAnti) {
+        console.log('[ANTI DEBUG] cached before:', cached.content, '| newBody:', newBody);
+      }
+
+      if (newBody && newBody !== cached.content) {
+        const scope = global.ANTI?.antiedit?.scope || 'both';
+        const enabled = !!global.ANTI?.antiedit?.enabled;
+        if (enabled && !((scope === 'dm' && isGroup) || (scope === 'group' && !isGroup))) {
+          const to = cached.from;
+          const senderNum = (cached.sender || '').split('@')[0].split(':')[0];
+          const text = `Edited message detected\nFrom: ${senderNum}\nBefore: ${cached.content || '(empty)'}\nAfter: ${newBody}`;
+          conn.sendMessage(to, { text }).catch(() => {});
+          cached.content = newBody; // update cache
         }
       }
     }
