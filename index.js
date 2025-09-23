@@ -223,33 +223,38 @@ ________________________
       const cached = recentMessages.get(update.key.id);
       if (!cached) continue;
 
-      // Detect deletion
-      if (update.update && update.update.message === null) {
-        const isGroup = cached.isGroup;
-        const scope = global.ANTI?.antidelete?.scope || 'both';
-        const enabled = !!global.ANTI?.antidelete?.enabled;
-        if (!enabled) continue;
-        if ((scope === 'dm' && isGroup) || (scope === 'group' && !isGroup)) continue;
-        const to = cached.from;
-        const senderNum = (cached.sender || '').split('@')[0].split(':')[0];
-        const text = `Recovered a deleted message\nFrom: ${senderNum}\nContent: ${cached.content || '(non-text or empty)'}`;
-        conn.sendMessage(to, { text }).catch(() => {});
+      const isGroup = cached.isGroup;
+      const debugAnti = process.env.DEBUG_ANTI === 'true';
+      if (debugAnti) {
+        try { console.log('[ANTI DEBUG] messages.update:', JSON.stringify(update)); } catch {}
       }
 
-      // Detect edit (if any textual content change present)
-      if (update.update && update.update.message) {
-        const isGroup = cached.isGroup;
-        const scope = global.ANTI?.antiedit?.scope || 'both';
-        const enabled = !!global.ANTI?.antiedit?.enabled;
-        if (!enabled) continue;
-        if ((scope === 'dm' && isGroup) || (scope === 'group' && !isGroup)) continue;
-        const newBody = update.update.message.conversation || update.update.message.extendedTextMessage?.text || '';
-        if (newBody && newBody !== cached.content) {
+      // Detect deletion (message becomes null)
+      if (update.update && update.update.message === null) {
+        const scope = global.ANTI?.antidelete?.scope || 'both';
+        const enabled = !!global.ANTI?.antidelete?.enabled;
+        if (enabled && !((scope === 'dm' && isGroup) || (scope === 'group' && !isGroup))) {
           const to = cached.from;
           const senderNum = (cached.sender || '').split('@')[0].split(':')[0];
-          const text = `Edited message detected\nFrom: ${senderNum}\nBefore: ${cached.content || '(empty)'}\nAfter: ${newBody}`;
+          const text = `Recovered a deleted message\nFrom: ${senderNum}\nContent: ${cached.content || '(non-text or empty)'}`;
           conn.sendMessage(to, { text }).catch(() => {});
-          cached.content = newBody; // update cache
+        }
+      }
+
+      // Detect edit (text changed)
+      const newMsgContainer = update.message || (update.update && update.update.message) || null;
+      if (newMsgContainer) {
+        const newBody = newMsgContainer.conversation || newMsgContainer.extendedTextMessage?.text || '';
+        if (typeof newBody === 'string' && newBody.length > 0 && newBody !== cached.content) {
+          const scope = global.ANTI?.antiedit?.scope || 'both';
+          const enabled = !!global.ANTI?.antiedit?.enabled;
+          if (enabled && !((scope === 'dm' && isGroup) || (scope === 'group' && !isGroup))) {
+            const to = cached.from;
+            const senderNum = (cached.sender || '').split('@')[0].split(':')[0];
+            const text = `Edited message detected\nFrom: ${senderNum}\nBefore: ${cached.content || '(empty)'}\nAfter: ${newBody}`;
+            conn.sendMessage(to, { text }).catch(() => {});
+            cached.content = newBody; // update cache
+          }
         }
       }
     }
