@@ -4,6 +4,7 @@ const {
   DisconnectReason,
   fetchLatestBaileysVersion,
   Browsers,
+  downloadContentFromMessage
 } = require('@whiskeysockets/baileys');
 const fs = require('fs');
 const path = require('path');
@@ -17,7 +18,12 @@ const { commands } = require('./command');
 global.startTime = Date.now();
 
 // In-memory cache for recent messages (by message ID)
-const recentMessages = new Map(); // key.id -> { from, sender, content, ts }
+const recentMessages = new Map(); // key.id -> { from, sender, content, ts, isGroup }
+const recentMedia = new Map(); // key.id -> { type: 'image'|'video', buffer, caption, from, sender, ts, isGroup }
+
+// One-time welcome and presence interval guard
+let hasWelcomed = false;
+let presenceIntervalId = null;
 
 // Load plugins
 require('./plugins/vv');
@@ -74,14 +80,19 @@ async function connectToWA() {
 
     if (connection === 'close') {
       console.log('Connection closed! Reconnecting...');
+      if (presenceIntervalId) {
+        clearInterval(presenceIntervalId);
+        presenceIntervalId = null;
+      }
       if (lastDisconnect.error?.output.statusCode !== DisconnectReason.loggedOut) {
         connectToWA();
       }
     } else if (connection === 'open') {
       console.log('📡 Connected to WhatsApp!');
 
-      // Send welcome message to owner
-      if (config.OWNER_NUMBER) {
+      // Send welcome message to owner (only once per process)
+      if (!hasWelcomed && config.OWNER_NUMBER) {
+        hasWelcomed = true;
         const ownerJid = `${config.OWNER_NUMBER}@s.whatsapp.net`;
         const welcomeMessage = `
 ╔═══════════════════◇
@@ -103,8 +114,8 @@ ________________________
         }
       }
 
-      if (alwaysOnline) {
-        setInterval(async () => {
+      if (alwaysOnline && !presenceIntervalId) {
+        presenceIntervalId = setInterval(async () => {
           try {
             if (conn.user && conn.ws && conn.ws.readyState === 1) {
               await conn.sendPresenceUpdate('available');
@@ -155,8 +166,10 @@ ________________________
 
     if (!msg.message || msg.key.remoteJid === 'status@broadcast') return;
 
-    // Cache message content (plain text only for light footprint)
+    const isGroup = (msg.key.remoteJid || '').endsWith('@g.us');
     const keyId = msg.key.id;
+
+    // Cache text content
     if (keyId) {
       const body = msg.message.conversation || msg.message.extendedTextMessage?.text || '';
       recentMessages.set(keyId, {
@@ -164,13 +177,48 @@ ________________________
         sender: msg.key.fromMe ? conn.user.id : msg.key.participant || msg.key.remoteJid,
         content: body,
         ts: Date.now(),
-        isGroup: (msg.key.remoteJid || '').endsWith('@g.us')
+        isGroup
       });
-      // Keep cache small
       if (recentMessages.size > 500) {
         const firstKey = recentMessages.keys().next().value;
         recentMessages.delete(firstKey);
       }
+    }
+
+    // If anti-delete is enabled, pre-download media (image/video) for recovery
+    try {
+      const antiEnabled = !!(global.ANTI && global.ANTI.antidelete && global.ANTI.antidelete.enabled);
+      if (antiEnabled && keyId) {
+        let mediaType = null;
+        let contentNode = null;
+        if (msg.message.imageMessage) {
+          mediaType = 'image';
+          contentNode = msg.message.imageMessage;
+        } else if (msg.message.videoMessage) {
+          mediaType = 'video';
+          contentNode = msg.message.videoMessage;
+        }
+        if (mediaType && contentNode) {
+          const stream = await downloadContentFromMessage(contentNode, mediaType);
+          let buffer = Buffer.from([]);
+          for await (const chunk of stream) buffer = Buffer.concat([buffer, chunk]);
+          recentMedia.set(keyId, {
+            type: mediaType,
+            buffer,
+            caption: contentNode.caption || '',
+            from: msg.key.remoteJid,
+            sender: msg.key.fromMe ? conn.user.id : msg.key.participant || msg.key.remoteJid,
+            ts: Date.now(),
+            isGroup
+          });
+          if (recentMedia.size > 200) {
+            const firstKey = recentMedia.keys().next().value;
+            recentMedia.delete(firstKey);
+          }
+        }
+      }
+    } catch (e) {
+      // Silent failure for media caching
     }
 
     const m = msg;
@@ -216,14 +264,16 @@ ________________________
     }
   });
 
-  // Anti-delete: message deleted updates
+  // Anti-delete/edit updates
   conn.ev.on('messages.update', (updates) => {
     for (const update of updates) {
       if (!update || !update.key || !update.key.id) continue;
-      const cached = recentMessages.get(update.key.id);
-      if (!cached) continue;
+      const id = update.key.id;
+      const cached = recentMessages.get(id);
+      const cachedMedia = recentMedia.get(id);
+      if (!cached && !cachedMedia) continue;
 
-      const isGroup = cached.isGroup;
+      const isGroup = (cached?.isGroup) || (cachedMedia?.isGroup) || false;
       const debugAnti = process.env.DEBUG_ANTI === 'true';
       if (debugAnti) {
         try { console.log('[ANTI DEBUG] messages.update raw:', JSON.stringify(update)); } catch {}
@@ -234,10 +284,21 @@ ________________________
         const scope = global.ANTI?.antidelete?.scope || 'both';
         const enabled = !!global.ANTI?.antidelete?.enabled;
         if (enabled && !((scope === 'dm' && isGroup) || (scope === 'group' && !isGroup))) {
-          const to = cached.from;
-          const senderNum = (cached.sender || '').split('@')[0].split(':')[0];
-          const text = `Recovered a deleted message\nFrom: ${senderNum}\nContent: ${cached.content || '(non-text or empty)'}`;
-          conn.sendMessage(to, { text }).catch(() => {});
+          const to = (cached?.from) || (cachedMedia?.from);
+          const senderNum = ((cached?.sender) || (cachedMedia?.sender) || '').split('@')[0].split(':')[0];
+          if (cachedMedia) {
+            const caption = cachedMedia.caption ? `\nCaption: ${cachedMedia.caption}` : '';
+            if (cachedMedia.type === 'image') {
+              conn.sendMessage(to, { image: cachedMedia.buffer, caption: `Recovered a deleted image\nFrom: ${senderNum}${caption}` }).catch(() => {});
+            } else if (cachedMedia.type === 'video') {
+              conn.sendMessage(to, { video: cachedMedia.buffer, caption: `Recovered a deleted video\nFrom: ${senderNum}${caption}` }).catch(() => {});
+            }
+            recentMedia.delete(id);
+          } else if (cached) {
+            const text = `Recovered a deleted message\nFrom: ${senderNum}\nContent: ${cached.content || '(non-text or empty)'}`;
+            conn.sendMessage(to, { text }).catch(() => {});
+          }
+          recentMessages.delete(id);
         }
       }
 
@@ -259,19 +320,18 @@ ________________________
         }
       }
 
-      if (debugAnti) {
-        console.log('[ANTI DEBUG] cached before:', cached.content, '| newBody:', newBody);
-      }
-
-      if (newBody && newBody !== cached.content) {
-        const scope = global.ANTI?.antiedit?.scope || 'both';
-        const enabled = !!global.ANTI?.antiedit?.enabled;
-        if (enabled && !((scope === 'dm' && isGroup) || (scope === 'group' && !isGroup))) {
-          const to = cached.from;
-          const senderNum = (cached.sender || '').split('@')[0].split(':')[0];
-          const text = `Edited message detected\nFrom: ${senderNum}\nBefore: ${cached.content || '(empty)'}\nAfter: ${newBody}`;
-          conn.sendMessage(to, { text }).catch(() => {});
-          cached.content = newBody; // update cache
+      if (newBody) {
+        const prior = cached?.content || '';
+        if (prior && newBody !== prior) {
+          const scope = global.ANTI?.antiedit?.scope || 'both';
+          const enabled = !!global.ANTI?.antiedit?.enabled;
+          if (enabled && !((scope === 'dm' && isGroup) || (scope === 'group' && !isGroup))) {
+            const to = cached.from;
+            const senderNum = (cached.sender || '').split('@')[0].split(':')[0];
+            const text = `Edited message detected\nFrom: ${senderNum}\nBefore: ${prior}\nAfter: ${newBody}`;
+            conn.sendMessage(to, { text }).catch(() => {});
+            cached.content = newBody; // update cache
+          }
         }
       }
     }
