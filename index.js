@@ -166,15 +166,24 @@ ________________________
 
     if (!msg.message || msg.key.remoteJid === 'status@broadcast') return;
 
-    const isGroup = (msg.key.remoteJid || '').endsWith('@g.us');
+    const fromJid = msg.key.remoteJid;
+    const isGroup = (fromJid || '').endsWith('@g.us');
     const keyId = msg.key.id;
+    const senderJid = msg.key.fromMe ? conn.user.id : msg.key.participant || msg.key.remoteJid;
+    const ownerJid = config.OWNER_NUMBER ? `${config.OWNER_NUMBER}@s.whatsapp.net` : '';
 
-    // Cache text content
-    if (keyId) {
+    // Determine caching rule:
+    // - In owner's personal DM (chat with ownerJid), cache BOTH directions (for testing)
+    // - In all other chats (DMs and groups), cache ONLY messages not sent by the bot (i.e., not fromMe)
+    const isOwnerPersonalDM = !isGroup && ownerJid && fromJid === ownerJid;
+    const shouldCache = isOwnerPersonalDM ? true : !msg.key.fromMe;
+
+    // Cache text content per rules
+    if (keyId && shouldCache) {
       const body = msg.message.conversation || msg.message.extendedTextMessage?.text || '';
       recentMessages.set(keyId, {
-        from: msg.key.remoteJid,
-        sender: msg.key.fromMe ? conn.user.id : msg.key.participant || msg.key.remoteJid,
+        from: fromJid,
+        sender: senderJid,
         content: body,
         ts: Date.now(),
         isGroup
@@ -185,10 +194,10 @@ ________________________
       }
     }
 
-    // If anti-delete is enabled, pre-download media (image/video) for recovery
+    // If anti-delete is enabled and caching is allowed for this message, pre-download media (image/video) for recovery
     try {
       const antiEnabled = !!(global.ANTI && global.ANTI.antidelete && global.ANTI.antidelete.enabled);
-      if (antiEnabled && keyId) {
+      if (antiEnabled && keyId && shouldCache) {
         let mediaType = null;
         let contentNode = null;
         if (msg.message.imageMessage) {
@@ -206,8 +215,8 @@ ________________________
             type: mediaType,
             buffer,
             caption: contentNode.caption || '',
-            from: msg.key.remoteJid,
-            sender: msg.key.fromMe ? conn.user.id : msg.key.participant || msg.key.remoteJid,
+            from: fromJid,
+            sender: senderJid,
             ts: Date.now(),
             isGroup
           });
@@ -222,8 +231,8 @@ ________________________
     }
 
     const m = msg;
-    const from = msg.key.remoteJid;
-    const sender = msg.key.fromMe ? conn.user.id : msg.key.participant || msg.key.remoteJid;
+    const from = fromJid;
+    const sender = senderJid;
     const senderNumber = sender.split('@')[0].split(':')[0];
     const botNumber = conn.user.id.split(':')[0];
     const botNumber2 = conn.user.id;
