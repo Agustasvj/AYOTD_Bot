@@ -352,7 +352,7 @@ setTimeout(() => connectToWA(), 4000);
 // Minimal HTTP health server for Render Web Service
 const server = http.createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/plain' });
-  res.end('MBUVI MD running');
+  res.end('Sierra MD running');
 });
 
 const PORT = process.env.PORT || 10000;
