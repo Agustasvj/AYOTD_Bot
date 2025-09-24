@@ -298,13 +298,13 @@ ________________________
           if (cachedMedia) {
             const caption = cachedMedia.caption ? `\nCaption: ${cachedMedia.caption}` : '';
             if (cachedMedia.type === 'image') {
-              conn.sendMessage(to, { image: cachedMedia.buffer, caption: `Recovered a deleted image\nFrom: ${senderNum}${caption}` }).catch(() => {});
+              conn.sendMessage(to, { image: cachedMedia.buffer, caption: `Recovered a deleted image\nThis guy 😏: ${senderNum}${caption}` }).catch(() => {});
             } else if (cachedMedia.type === 'video') {
-              conn.sendMessage(to, { video: cachedMedia.buffer, caption: `Recovered a deleted video\nFrom: ${senderNum}${caption}` }).catch(() => {});
+              conn.sendMessage(to, { video: cachedMedia.buffer, caption: `Recovered a deleted video\nThis guy 😏: ${senderNum}${caption}` }).catch(() => {});
             }
             recentMedia.delete(id);
           } else if (cached) {
-            const text = `Recovered a deleted message\nFrom: ${senderNum}\nContent: ${cached.content || '(non-text or empty)'}`;
+            const text = `Recovered a deleted message\nThis guy 😏: ${senderNum}\nDeleted this 😭: ${cached.content || '(non-text or empty)'}`;
             conn.sendMessage(to, { text }).catch(() => {});
           }
           recentMessages.delete(id);
@@ -337,7 +337,7 @@ ________________________
           if (enabled && !((scope === 'dm' && isGroup) || (scope === 'group' && !isGroup))) {
             const to = cached.from;
             const senderNum = (cached.sender || '').split('@')[0].split(':')[0];
-            const text = `Edited message detected\nFrom: ${senderNum}\nBefore: ${prior}\nAfter: ${newBody}`;
+            const text = `Edited message detected\nThis guy 😏: ${senderNum}\nChanged this 😁: ${prior}\nTo this 😍: ${newBody}`;
             conn.sendMessage(to, { text }).catch(() => {});
             cached.content = newBody; // update cache
           }
