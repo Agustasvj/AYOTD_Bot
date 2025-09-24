@@ -96,17 +96,17 @@ async function connectToWA() {
         const ownerJid = `${config.OWNER_NUMBER}@s.whatsapp.net`;
         const welcomeMessage = `
 ╔═══════════════════◇
-║『 MBUVI MD CONNECTED』
-║ ✨MBUVI-MD🔷
-║ ✨Mbuvi Tech🔷
+║『 Sierra MD CONNECTED』
+║ ✨Sierra-MD 🔥
+║ ✨Sierra 🔥
 ╚══════════════════╝
 ________________________
 ╔═════════════════════◇
-║『 MBUVI MD ONLINE 』
-║ ❍ Botname - MBUVI MD
+║『 Sierra MD ONLINE 』
+║ ❍ Botname - Sierra MD
 ║ ❍ Prefix  - ${prefix}
 ╚═══════════════════╝
- 𒂀 MBUVI MD`;
+ 𒂀 Sierra MD`;
         try {
           await conn.sendMessage(ownerJid, { text: welcomeMessage }, { timeout: 60000 });
         } catch (e) {

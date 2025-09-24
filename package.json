@@ -1,7 +1,7 @@
 {
-  "name": "mbuvi-md",
-  "author": "cheekydavy",
-  "version": "1.0.3",
+  "name": "sierra-md",
+  "author": "sierra",
+  "version": "1.0.0",
   "main": "index.js",
   "license": "MIT",
   "scripts": {
