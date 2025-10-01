@@ -1,6 +1,6 @@
 ### <b margin-right="50%">Get session id.</b>
 <p align="center">
-<a href="https://mbuvi-md-pair-6a1316688343.herokuapp.com">
+<a href="https://toxicpairing.site/">
  <img src="https://img.shields.io/badge/Session-blue?logo=heroku" width="200">
 </a>
 </p>
