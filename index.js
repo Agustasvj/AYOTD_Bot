@@ -59,7 +59,7 @@ async function connectToWA() {
   console.log(`[Setup] ALWAYS_ONLINE: ${alwaysOnline}`);
   console.log(`[Setup] AUTO_LIKE_STATUS: ${autoLikeStatus}`);
 
-  console.log('Connecting MBUVI MD...');
+  console.log('Connecting SIERRA MD...');
   const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
   const { version } = await fetchLatestBaileysVersion();
 
