@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: mbuvi-md
+    name: sierra-md
     env: node
     plan: free
     region: oregon
@@ -20,5 +20,5 @@ services:
       - key: AUTO_LIKE_STATUS
         value: "true"
       - key: ALIVE_MSG
-        value: "🎉 MBUVI MD is online! 🤖\nPowered by Mbuvi Tech"
+        value: "🎉 SIERRA MD is online! 🤖\nPowered by Mbuvi Tech"
 
