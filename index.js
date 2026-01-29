@@ -30,7 +30,7 @@ require('./plugins/vv');
 require('./plugins/alive');
 require('./plugins/anti');
 
-if (!config.SESSION_ID) throw new Error('Please set your SESSION_ID in Heroku config vars.');
+// if (!config.SESSION_ID) throw new Error('Please set your SESSION_ID in Heroku config vars.');
 if (!config.OWNER_NUMBER) console.warn('WARNING: OWNER_NUMBER not set. Owner commands will fail.');
 else console.log(`[Setup] OWNER_NUMBER: ${config.OWNER_NUMBER}`);
 
