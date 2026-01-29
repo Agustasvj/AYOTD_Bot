@@ -76,7 +76,7 @@ async function connectToWA() {
 
   conn.ev.on('connection.update', async (update) => {
     const { connection, lastDisconnect } = update;
-    console.log(`Connection status: ${connection}`);
+    console.log('Connection update:', connection, lastDisconnect?.error?.output?.statusCode, lastDisconnect?.error?.message);
 
     if (connection === 'close') {
       console.log('Connection closed! Reconnecting...');
