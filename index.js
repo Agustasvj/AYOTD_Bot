@@ -2,7 +2,7 @@ const {
   default: makeWASocket,
   useMultiFileAuthState,
   DisconnectReason,
-  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   Browsers,
   downloadContentFromMessage
 } = require('@whiskeysockets/baileys');
@@ -61,7 +61,7 @@ async function connectToWA() {
 
   console.log('Connecting SIERRA MD...');
   const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
-  const { version } = await fetchLatestBaileysVersion();
+  const { version } = await fetchLatestWaWebVersion();
 
   const conn = makeWASocket({
     logger: P({ level: 'silent' }),
