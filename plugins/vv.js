@@ -49,10 +49,10 @@ async (conn, mek, m, { from, quoted, reply }) => {
     // Send the media without view-once restriction, with the message and credits as caption
     await conn.sendMessage(from, { 
       [mediaType]: buffer,
-      caption: 'Media decrypted and sent normally!\n\nMbuvi MD\nPowered by Mbuvi Tech'
+      caption: 'Media decrypted and sent normally!\n\nSierra MD\nPowered by Sierra Tech'
     }, { quoted: mek });
   } catch (e) {
     console.log(`[VV Error] Shit hit the fan: ${e.message}`);
-    await reply(`Oops! An error occurred: ${e.message}\n\nMbuvi MD\nPowered by Mbuvi Tech`);
+    await reply(`Oops! An error occurred: ${e.message}\n\nSierra MD\nPowered by Sierra Tech`);
   }
 });
