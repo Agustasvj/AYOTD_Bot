@@ -13,7 +13,7 @@ RUN npm install
 COPY . .
 
 # App listens here
-EXPOSE 10000
+EXPOSE 8080
 
 # Start bot directly
 CMD ["node", "index.js"]
