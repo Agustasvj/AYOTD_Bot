@@ -1,0 +1,19 @@
+name: keep-alive
+
+on:
+  schedule:
+    - cron: "* * * * *"   # every minute
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: First ping
+        run: curl -fsS https://sierra-bot.fly.dev || true
+
+      - name: Wait 30 seconds
+        run: sleep 30
+
+      - name: Second ping
+        run: curl -fsS https://sierra-bot.fly.dev || true
