@@ -1,12 +1,16 @@
-FROM node:18-alpine
+FROM node:20-alpine
 
 WORKDIR /app
 
+# Install dependencies first (better caching)
 COPY package*.json ./
-RUN npm install --production
+RUN npm install
 
+# Copy the rest of the app
 COPY . .
 
-EXPOSE 3000
+# Fly / Render / Heroku compatible port
+EXPOSE 10000
 
-CMD ["npm", "start"]
+# Start bot directly
+CMD ["node", "index.js"]
