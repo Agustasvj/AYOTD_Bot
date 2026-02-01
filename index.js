@@ -10,29 +10,24 @@ const fs = require('fs');
 const http = require('http');
 const P = require('pino');
 
-const { readEnv } = require('./lib/database');
 const { sms } = require('./lib/msg');
 const config = require('./config');
 const { commands } = require('./command');
 
-// 🔔 handler-type plugin
-const greetingPlugin = require('./plugins/greeting');
-
 global.startTime = Date.now();
 
-// 🔒 STRONG DEDUPE
+// ===== DEDUPE =====
 const processedMessages = new Map();
 
-// side-effect plugins
+// ===== LOAD PLUGINS (SELF-REGISTERING) =====
 require('./plugins/vv');
 require('./plugins/alive');
 require('./plugins/anti');
+require('./plugins/greeting');
 
 // ===== SESSION =====
 const sessionPath = './temp/auth';
-if (!fs.existsSync(sessionPath)) {
-  fs.mkdirSync(sessionPath, { recursive: true });
-}
+if (!fs.existsSync(sessionPath)) fs.mkdirSync(sessionPath, { recursive: true });
 
 try {
   const decoded = Buffer.from(config.SESSION_ID, 'base64').toString('utf-8');
@@ -46,9 +41,6 @@ try {
 
 // ===== CONNECT =====
 async function connectToWA() {
-  const envConfig = await readEnv();
-  const prefix = envConfig.PREFIX;
-
   const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
   const { version } = await fetchLatestWaWebVersion();
 
@@ -70,10 +62,8 @@ async function connectToWA() {
     if (u.connection === 'close') {
       const code = u.lastDisconnect?.error?.output?.statusCode;
       console.log('❌ Connection closed:', code);
-
-      // Let Render / PM2 restart cleanly
       if (code !== DisconnectReason.loggedOut) {
-        process.exit(1);
+        process.exit(1); // let Render restart
       }
     }
   });
@@ -90,21 +80,42 @@ async function connectToWA() {
     processedMessages.set(dedupeKey, Date.now());
     setTimeout(() => processedMessages.delete(dedupeKey), 120_000);
 
-    // 🔔 GREETING PLUGIN (CALLED PROPERLY)
-    const greeted = await greetingPlugin(conn, msg);
-    if (greeted) return; // 🔥 stop further processing
-
-    // ===== COMMANDS =====
     const body =
       msg.message.conversation ||
       msg.message.extendedTextMessage?.text ||
       '';
 
-    if (!body.startsWith(prefix)) return;
-
     const from = msg.key.remoteJid;
+    const isGroup = from.endsWith('@g.us');
+
+    // ===== GREETING ENFORCEMENT (ANTI-STYLE) =====
+    if (
+      global.GREETING?.enabled &&
+      !msg.key.fromMe
+    ) {
+      const scope = global.GREETING.scope;
+      const allowed =
+        (scope === 'dm' && !isGroup) ||
+        (scope === 'group' && isGroup) ||
+        scope === 'both';
+
+      const triggers = ['hi', 'hello', 'hey', 'yooh', 'wassup', 'semaje'];
+      const text = body.toLowerCase().trim();
+
+      if (allowed && triggers.includes(text)) {
+        const name = msg.pushName || 'there';
+        await conn.sendMessage(from, {
+          text: `Hey ${name} 👋😄`
+        });
+        return; // 🔥 stop further processing
+      }
+    }
+
+    // ===== COMMANDS =====
+    if (!body.startsWith('.')) return;
+
     const args = body.trim().split(/ +/).slice(1);
-    const command = body.slice(prefix.length).trim().split(/ +/)[0].toLowerCase();
+    const command = body.slice(1).trim().split(/ +/)[0].toLowerCase();
 
     const reply = async (text) =>
       sms(conn, from, text, msg).catch(() => {});
@@ -120,7 +131,8 @@ async function connectToWA() {
         body,
         args,
         command,
-        reply
+        reply,
+        isGroup
       });
     } catch (e) {
       reply(`❌ Error: ${e.message}`);
@@ -130,8 +142,7 @@ async function connectToWA() {
 
 setTimeout(connectToWA, 4000);
 
-// ===== HEALTH SERVER =====
+// ===== HEALTH =====
 http.createServer((_, res) => {
-  res.writeHead(200, { 'Content-Type': 'text/plain' });
   res.end('Sierra MD running');
 }).listen(process.env.PORT || 10000, '0.0.0.0');
