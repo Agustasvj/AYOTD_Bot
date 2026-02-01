@@ -19,6 +19,10 @@ global.startTime = Date.now();
 // ===== DEDUPE =====
 const processedMessages = new Map();
 
+// ===== GREETING COOLDOWN =====
+const lastGreeting = new Map(); // chatJid -> timestamp
+const GREETING_COOLDOWN_MS = 60 * 1000; // 1 minute
+
 // ===== LOAD PLUGINS =====
 require('./plugins/vv');
 require('./plugins/alive');
@@ -81,11 +85,8 @@ async function connectToWA() {
       return;
     }
 
-    // ===== DEDUPE =====
-    const dedupeKey = `${msg.key.remoteJid}:${msg.key.id}`;
-    if (processedMessages.has(dedupeKey)) return;
-    processedMessages.set(dedupeKey, Date.now());
-    setTimeout(() => processedMessages.delete(dedupeKey), 120_000);
+    // ===== HARD BLOCK BOT MESSAGES =====
+    if (msg.key.fromMe) return;
 
     const body =
       msg.message.conversation ||
@@ -96,14 +97,8 @@ async function connectToWA() {
     const from = msg.key.remoteJid;
     const isGroup = from.endsWith('@g.us');
 
-    // ===== GREETING (PARTIAL MATCH, NO NUMBERS) =====
-    const isFromBot = msg.key.fromMe;
-    const ownerJid = config.OWNER_NUMBER
-      ? `${config.OWNER_NUMBER}@s.whatsapp.net`
-      : null;
-    const isOwnerDM = ownerJid && from === ownerJid;
-
-    if (global.GREETING?.enabled && (!isFromBot || isOwnerDM)) {
+    // ===== GREETING (FINAL, CLEAN) =====
+    if (global.GREETING?.enabled) {
       const scope = global.GREETING.scope;
       const allowed =
         (scope === 'dm' && !isGroup) ||
@@ -112,20 +107,31 @@ async function connectToWA() {
 
       const triggers = ['hi', 'hello', 'hey', 'yooh', 'wassup', 'semaje'];
 
-      const matched = triggers.some(t => text.includes(t));
+      // Prevent echo loops
+      if (text.startsWith('hey')) return;
 
-      if (allowed && matched) {
+      const hasGreeting = triggers.some(t => text.includes(t));
+
+      const now = Date.now();
+      const last = lastGreeting.get(from) || 0;
+      if (now - last < GREETING_COOLDOWN_MS) return;
+
+      if (allowed && hasGreeting) {
         const jid = msg.key.participant || msg.key.remoteJid;
 
         const name =
           msg.pushName ||
           conn.contacts?.[jid]?.name ||
           conn.contacts?.[jid]?.notify ||
-          'friend';
+          '';
 
-        await conn.sendMessage(from, {
-          text: `Hey ${name} 👋😄`
-        });
+        lastGreeting.set(from, now);
+
+        const replyText = name
+          ? `Hey ${name} 👋😄`
+          : `Hey 👋😄`;
+
+        await conn.sendMessage(from, { text: replyText });
         return;
       }
     }
