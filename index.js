@@ -92,10 +92,11 @@ async function connectToWA() {
       msg.message.extendedTextMessage?.text ||
       '';
 
+    const text = body.toLowerCase().trim();
     const from = msg.key.remoteJid;
     const isGroup = from.endsWith('@g.us');
 
-    // ===== GREETING (SINGLE REPLY, NAME-FIRST) =====
+    // ===== GREETING (PARTIAL MATCH, NO NUMBERS) =====
     const isFromBot = msg.key.fromMe;
     const ownerJid = config.OWNER_NUMBER
       ? `${config.OWNER_NUMBER}@s.whatsapp.net`
@@ -110,22 +111,20 @@ async function connectToWA() {
         scope === 'both';
 
       const triggers = ['hi', 'hello', 'hey', 'yooh', 'wassup', 'semaje'];
-      const text = body.toLowerCase().trim();
 
-      if (allowed && triggers.includes(text)) {
+      const matched = triggers.some(t => text.includes(t));
+
+      if (allowed && matched) {
         const jid = msg.key.participant || msg.key.remoteJid;
 
-        let name =
+        const name =
           msg.pushName ||
           conn.contacts?.[jid]?.name ||
-          conn.contacts?.[jid]?.notify;
-
-        if (!name) {
-          name = jid.split('@')[0].replace(/^\d{1,3}/, '');
-        }
+          conn.contacts?.[jid]?.notify ||
+          'friend';
 
         await conn.sendMessage(from, {
-          text: `Hey ${name} 🙂`
+          text: `Hey ${name} 👋😄`
         });
         return;
       }
