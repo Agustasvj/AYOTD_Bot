@@ -16,11 +16,6 @@ const { commands } = require('./command');
 
 global.startTime = Date.now();
 
-// ===== GLOBAL FEATURES (ANTI-STYLE) =====
-if (!global.GREETING) {
-  global.GREETING = { enabled: false, scope: 'both' };
-}
-
 // ===== DEDUPE =====
 const processedMessages = new Map();
 
@@ -68,19 +63,17 @@ async function connectToWA() {
       const code = u.lastDisconnect?.error?.output?.statusCode;
       console.log('❌ Connection closed:', code);
       if (code !== DisconnectReason.loggedOut) {
-        process.exit(1);
+        process.exit(1); // let host restart
       }
     }
   });
 
   // ===== MESSAGE HANDLER =====
   conn.ev.on('messages.upsert', async (mek) => {
-    if (mek.type !== 'notify') return;
-
     const msg = mek.messages[0];
     if (!msg || !msg.message) return;
 
-    // ===== STATUS VIEWING =====
+    // ===== STATUS VIEW =====
     if (msg.key.remoteJid === 'status@broadcast') {
       try {
         await conn.readMessages([msg.key]);
@@ -102,30 +95,34 @@ async function connectToWA() {
     const from = msg.key.remoteJid;
     const isGroup = from.endsWith('@g.us');
 
+    // ===== GREETING (ANTI-STYLE) =====
+    const isFromBot = msg.key.fromMe;
+    const ownerJid = config.OWNER_NUMBER
+      ? `${config.OWNER_NUMBER}@s.whatsapp.net`
+      : null;
+    const isOwnerDM = ownerJid && from === ownerJid;
 
-      // ===== GREETING ENFORCEMENT =====
-      if (
-        global.GREETING?.enabled &&
-        !msg.key.fromMe
-      ) {
-        const scope = global.GREETING.scope;
-        const allowed =
-          (scope === 'dm' && !isGroup) ||
-          (scope === 'group' && isGroup) ||
-          scope === 'both';
-      
-        const triggers = ['hi', 'hello', 'hey', 'yooh', 'wassup', 'semaje'];
-        const text = body.toLowerCase().trim();
-      
-        if (allowed && triggers.includes(text)) {
-          const name = msg.pushName || 'there';
-          await conn.sendMessage(from, {
-            text: `Hey ${name} 👋😄`
-          });
-          return; // 🔥 stop further processing
-        }
+    if (
+      global.GREETING?.enabled &&
+      (!isFromBot || isOwnerDM)
+    ) {
+      const scope = global.GREETING.scope;
+      const allowed =
+        (scope === 'dm' && !isGroup) ||
+        (scope === 'group' && isGroup) ||
+        scope === 'both';
+
+      const triggers = ['hi', 'hello', 'hey', 'yooh', 'wassup', 'semaje'];
+      const text = body.toLowerCase().trim();
+
+      if (allowed && triggers.includes(text)) {
+        const name = msg.pushName || 'there';
+        await conn.sendMessage(from, {
+          text: `Hey ${name} 👋😄`
+        });
+        return;
       }
-
+    }
 
     // ===== COMMANDS =====
     if (!body.startsWith('.')) return;
