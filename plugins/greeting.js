@@ -13,10 +13,11 @@ function parseScope(v) {
   return ['dm', 'group', 'both'].includes(s) ? s : 'both';
 }
 
+// ===== COMMAND =====
 cmd({
   pattern: 'greeting',
   alias: ['greet'],
-  desc: 'Configure greeting',
+  desc: 'Toggle greeting',
   category: 'main',
   filename: __filename
 }, async (conn, mek, m, { args, reply }) => {
@@ -35,7 +36,7 @@ cmd({
     return reply(`✅ Greeting enabled (scope: ${scope})`);
   }
 
-  // fallback / help
+  // help
   reply(
     `Greeting usage:\n\n` +
     `.greeting on dm\n` +
