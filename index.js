@@ -16,7 +16,7 @@ const { commands } = require('./command');
 
 global.startTime = Date.now();
 
-// ===== DEDUPE (MANDATORY) =====
+// ===== DEDUPE =====
 const processedMessages = new Set();
 
 // ===== GREETING COOLDOWN =====
@@ -73,14 +73,17 @@ async function connectToWA() {
 
   // ===== MESSAGE HANDLER =====
   conn.ev.on('messages.upsert', async (mek) => {
+    // 🔥 CRITICAL FIX
+    if (mek.type !== 'notify') return;
+
     const msg = mek.messages[0];
     if (!msg || !msg.message) return;
 
     // ===== DEDUPE =====
-    const msgKey = msg.key.id;
-    if (processedMessages.has(msgKey)) return;
-    processedMessages.add(msgKey);
-    setTimeout(() => processedMessages.delete(msgKey), 120_000);
+    const msgId = msg.key.id;
+    if (processedMessages.has(msgId)) return;
+    processedMessages.add(msgId);
+    setTimeout(() => processedMessages.delete(msgId), 120_000);
 
     // ===== STATUS VIEW =====
     if (msg.key.remoteJid === 'status@broadcast') {
@@ -88,18 +91,21 @@ async function connectToWA() {
       return;
     }
 
+    // ===== NORMALIZE TEXT =====
     const body =
       msg.message.conversation ||
       msg.message.extendedTextMessage?.text ||
+      msg.message.imageMessage?.caption ||
+      msg.message.videoMessage?.caption ||
       '';
 
-    const text = body.toLowerCase();
+    const text = body.toLowerCase().trim();
     const from = msg.key.remoteJid;
     const isGroup = from.endsWith('@g.us');
     const isFromBot = msg.key.fromMe;
 
-    // ===== GREETING HANDLER =====
-    if (global.GREETING?.enabled && !isFromBot) {
+    // ===== GREETING =====
+    if (global.GREETING?.enabled && !isFromBot && text) {
       const scope = global.GREETING.scope;
       const allowed =
         (scope === 'dm' && !isGroup) ||
@@ -123,20 +129,23 @@ async function connectToWA() {
 
         lastGreeting.set(from, now);
 
-        const replyText = name ? `Hey ${name} 👋😄` : `Hey 👋😄`;
+        const replyText = name
+          ? `Hey ${name} 👋😄`
+          : `Hey 👋😄`;
+
         await conn.sendMessage(from, { text: replyText });
-        return; // 🔥 IMPORTANT: stop processing
+        return;
       }
     }
 
     // ===== COMMANDS =====
-    if (!body.startsWith('.')) return;
+    if (!text.startsWith('.')) return;
 
-    const args = body.trim().split(/\s+/).slice(1);
-    const command = body.slice(1).trim().split(/\s+/)[0].toLowerCase();
+    const args = text.split(/\s+/).slice(1);
+    const command = text.slice(1).split(/\s+/)[0];
 
-    const reply = async (text) =>
-      sms(conn, from, text, msg).catch(() => {});
+    const reply = async (txt) =>
+      sms(conn, from, txt, msg).catch(() => {});
 
     const matchedCmd = commands.find(
       c => c.pattern === command || c.alias?.includes(command)
@@ -161,7 +170,7 @@ async function connectToWA() {
 setTimeout(connectToWA, 4000);
 
 // ===== HEALTH SERVER =====
-http.createServer((req, res) => {
+http.createServer((_, res) => {
   res.writeHead(200);
   res.end('Sierra MD running');
 }).listen(process.env.PORT || 10000, '0.0.0.0');
