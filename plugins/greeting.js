@@ -3,8 +3,8 @@ const { cmd } = require('../command');
 // ===== GLOBAL STATE =====
 if (!global.GREETING) {
   global.GREETING = {
-    enabled: false,
-    scope: 'both' // dm | group | both
+    enabled: true,
+    scope: 'dm' // dm | group | both
   };
 }
 
