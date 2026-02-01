@@ -16,12 +16,9 @@ const { commands } = require('./command');
 
 global.startTime = Date.now();
 
-// ===== DEDUPE =====
-const processedMessages = new Map();
-
 // ===== GREETING COOLDOWN =====
-const lastGreeting = new Map(); // chatJid -> timestamp
-const GREETING_COOLDOWN_MS = 60 * 1000; // 1 minute
+const lastGreeting = new Map();
+const GREETING_COOLDOWN_MS = 60 * 1000;
 
 // ===== LOAD PLUGINS =====
 require('./plugins/vv');
@@ -85,9 +82,6 @@ async function connectToWA() {
       return;
     }
 
-    // ===== HARD BLOCK BOT MESSAGES =====
-    if (msg.key.fromMe) return;
-
     const body =
       msg.message.conversation ||
       msg.message.extendedTextMessage?.text ||
@@ -96,9 +90,10 @@ async function connectToWA() {
     const text = body.toLowerCase().trim();
     const from = msg.key.remoteJid;
     const isGroup = from.endsWith('@g.us');
+    const isFromBot = msg.key.fromMe;
 
-    // ===== GREETING (FINAL, CLEAN) =====
-    if (global.GREETING?.enabled) {
+    // ===== GREETING (SAFE, NON-BLOCKING) =====
+    if (global.GREETING?.enabled && !isFromBot) {
       const scope = global.GREETING.scope;
       const allowed =
         (scope === 'dm' && !isGroup) ||
@@ -107,16 +102,11 @@ async function connectToWA() {
 
       const triggers = ['hi', 'hello', 'hey', 'yooh', 'wassup', 'semaje'];
 
-      // Prevent echo loops
-      if (text.startsWith('hey')) return;
-
       const hasGreeting = triggers.some(t => text.includes(t));
 
       const now = Date.now();
       const last = lastGreeting.get(from) || 0;
-      if (now - last < GREETING_COOLDOWN_MS) return;
-
-      if (allowed && hasGreeting) {
+      if (now - last >= GREETING_COOLDOWN_MS && allowed && hasGreeting) {
         const jid = msg.key.participant || msg.key.remoteJid;
 
         const name =
@@ -132,11 +122,11 @@ async function connectToWA() {
           : `Hey 👋😄`;
 
         await conn.sendMessage(from, { text: replyText });
-        return;
+        return; // IMPORTANT: stop AFTER greeting only
       }
     }
 
-    // ===== COMMANDS =====
+    // ===== COMMANDS (ALWAYS ALLOWED) =====
     if (!body.startsWith('.')) return;
 
     const args = body.trim().split(/ +/).slice(1);
@@ -157,7 +147,8 @@ async function connectToWA() {
         args,
         command,
         reply,
-        isGroup
+        isGroup,
+        isFromBot
       });
     } catch (e) {
       reply(`❌ Error: ${e.message}`);
