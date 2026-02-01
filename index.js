@@ -14,7 +14,6 @@ const { readEnv } = require('./lib/database');
 const { sms } = require('./lib/msg');
 const config = require('./config');
 const { commands } = require('./command');
-const greetingPlugin = require('./plugins/greeting');
 
 global.startTime = Date.now();
 
@@ -25,6 +24,7 @@ const processedMessages = new Map();
 require('./plugins/vv');
 require('./plugins/alive');
 require('./plugins/anti');
+require('./plugins/greeting');
 
 // ===== SESSION =====
 const sessionPath = './temp/auth';
