@@ -16,10 +16,15 @@ const { commands } = require('./command');
 
 global.startTime = Date.now();
 
+// ===== GLOBAL FEATURES (ANTI-STYLE) =====
+if (!global.GREETING) {
+  global.GREETING = { enabled: false, scope: 'both' };
+}
+
 // ===== DEDUPE =====
 const processedMessages = new Map();
 
-// ===== LOAD PLUGINS (SELF-REGISTERING) =====
+// ===== LOAD PLUGINS =====
 require('./plugins/vv');
 require('./plugins/alive');
 require('./plugins/anti');
@@ -63,7 +68,7 @@ async function connectToWA() {
       const code = u.lastDisconnect?.error?.output?.statusCode;
       console.log('❌ Connection closed:', code);
       if (code !== DisconnectReason.loggedOut) {
-        process.exit(1); // let Render restart
+        process.exit(1);
       }
     }
   });
@@ -75,6 +80,15 @@ async function connectToWA() {
     const msg = mek.messages[0];
     if (!msg || !msg.message) return;
 
+    // ===== STATUS VIEWING =====
+    if (msg.key.remoteJid === 'status@broadcast') {
+      try {
+        await conn.readMessages([msg.key]);
+      } catch {}
+      return;
+    }
+
+    // ===== DEDUPE =====
     const dedupeKey = `${msg.key.remoteJid}:${msg.key.id}`;
     if (processedMessages.has(dedupeKey)) return;
     processedMessages.set(dedupeKey, Date.now());
@@ -88,11 +102,8 @@ async function connectToWA() {
     const from = msg.key.remoteJid;
     const isGroup = from.endsWith('@g.us');
 
-    // ===== GREETING ENFORCEMENT (ANTI-STYLE) =====
-    if (
-      global.GREETING?.enabled &&
-      !msg.key.fromMe
-    ) {
+    // ===== GREETING (ANTI-STYLE) =====
+    if (global.GREETING.enabled && !msg.key.fromMe) {
       const scope = global.GREETING.scope;
       const allowed =
         (scope === 'dm' && !isGroup) ||
@@ -107,7 +118,7 @@ async function connectToWA() {
         await conn.sendMessage(from, {
           text: `Hey ${name} 👋😄`
         });
-        return; // 🔥 stop further processing
+        return;
       }
     }
 
@@ -142,7 +153,7 @@ async function connectToWA() {
 
 setTimeout(connectToWA, 4000);
 
-// ===== HEALTH =====
+// ===== HEALTH SERVER =====
 http.createServer((_, res) => {
   res.end('Sierra MD running');
 }).listen(process.env.PORT || 10000, '0.0.0.0');
