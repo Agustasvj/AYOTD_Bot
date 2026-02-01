@@ -27,9 +27,7 @@ require('./plugins/greeting');
 
 // ===== SESSION =====
 const sessionPath = './temp/auth';
-if (!fs.existsSync(sessionPath)) {
-  fs.mkdirSync(sessionPath, { recursive: true });
-}
+if (!fs.existsSync(sessionPath)) fs.mkdirSync(sessionPath, { recursive: true });
 
 try {
   const decoded = Buffer.from(config.SESSION_ID, 'base64').toString('utf-8');
@@ -37,7 +35,7 @@ try {
     `${sessionPath}/creds.json`,
     JSON.stringify(JSON.parse(decoded), null, 2)
   );
-} catch (e) {
+} catch {
   throw new Error('Invalid SESSION_ID');
 }
 
@@ -97,7 +95,7 @@ async function connectToWA() {
     const from = msg.key.remoteJid;
     const isGroup = from.endsWith('@g.us');
 
-    // ===== GREETING =====
+    // ===== GREETING (SINGLE REPLY, NAME-FIRST) =====
     const isFromBot = msg.key.fromMe;
     const ownerJid = config.OWNER_NUMBER
       ? `${config.OWNER_NUMBER}@s.whatsapp.net`
@@ -114,21 +112,20 @@ async function connectToWA() {
       const triggers = ['hi', 'hello', 'hey', 'yooh', 'wassup', 'semaje'];
       const text = body.toLowerCase().trim();
 
-      const matched = triggers.find(t => t === text);
-
-      if (allowed && matched) {
+      if (allowed && triggers.includes(text)) {
         const jid = msg.key.participant || msg.key.remoteJid;
-        const name =
+
+        let name =
           msg.pushName ||
           conn.contacts?.[jid]?.name ||
-          conn.contacts?.[jid]?.notify ||
-          jid.split('@')[0];
+          conn.contacts?.[jid]?.notify;
 
-        const pretty =
-          matched.charAt(0).toUpperCase() + matched.slice(1);
+        if (!name) {
+          name = jid.split('@')[0].replace(/^\d{1,3}/, '');
+        }
 
         await conn.sendMessage(from, {
-          text: `${pretty} ${name} 👋😄`
+          text: `Hey ${name} 🙂`
         });
         return;
       }
