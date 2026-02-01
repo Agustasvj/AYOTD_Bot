@@ -1,108 +1,84 @@
-// plugins/greeting.js
+const ENABLE_IN_DMS = true;
+const ENABLE_IN_GROUPS = false;
+const COOLDOWN_MINUTES = 10;
 
-// ===== CONFIG =====
-const ENABLE_IN_DMS = true;      // 👈 keep TRUE for testing with yourself
-const ENABLE_IN_GROUPS = false; // 👈 change to true later if you want
-const COOLDOWN_MINUTES = 10;    // rate-limit per user
+const triggers = ['hi', 'hello', 'hey', 'yooh', 'wassup', 'semaje'];
+const cooldown = new Map();
 
-// Greeting triggers
-const greetingTriggers = ['hi', 'hello', 'hey', 'yooh', 'wassup', 'semaje'];
-
-// Track last greeting per user
-const greetingCooldown = new Map();
-
-// Time-based greeting helper
-function getTimeGreeting() {
-  const hour = new Date().getHours();
-  if (hour >= 5 && hour < 12) return 'morning';
-  if (hour >= 12 && hour < 18) return 'afternoon';
+function timeOfDay() {
+  const h = new Date().getHours();
+  if (h < 12) return 'morning';
+  if (h < 18) return 'afternoon';
   return 'night';
 }
 
-// Reply templates (English + Spanish mix)
 const replies = {
   hi: {
-    morning: name => `Morning ${name} 👋🌅\n¡Buenos días!`,
-    afternoon: name => `Hey ${name} 😄\n¡Buenas tardes!`,
-    night: name => `Yo ${name} 🌙✨\n¡Buenas noches!`
+    morning: n => `Morning ${n} 👋🌅\n¡Buenos días!`,
+    afternoon: n => `Hey ${n} 😄\n¡Buenas tardes!`,
+    night: n => `Yo ${n} 🌙\nBuenas noches`
   },
   hello: {
-    morning: name => `Hello ${name} 👋😊\n¡Buenos días!`,
-    afternoon: name => `Hello ${name} 😎\n¿Qué tal tu día?`,
-    night: name => `Hello ${name} 🌌\n¿Todo bien esta noche?`
+    morning: n => `Hello ${n} ☀️`,
+    afternoon: n => `Hello ${n} 😎`,
+    night: n => `Hello ${n} 🌙`
   },
   hey: {
-    morning: name => `Hey ${name} 👋\nReady for the day? ☀️`,
-    afternoon: name => `Hey ${name} 😁\n¿Cómo vas?`,
-    night: name => `Hey ${name} 🌙\nRelax time 😌`
+    morning: n => `Hey ${n} 👋`,
+    afternoon: n => `Hey ${n} 😁`,
+    night: n => `Hey ${n} 🌙`
   },
   yooh: {
-    morning: name => `Yooh ${name} 😄☀️\nBuen día!`,
-    afternoon: name => `Yooh ${name} 🔥\nTodo bien?`,
-    night: name => `Yooh ${name} 🌙😎\nTranquilo o qué?`
+    morning: n => `Yooh ${n} 😄`,
+    afternoon: n => `Yooh ${n} 🔥`,
+    night: n => `Yooh ${n} 🌙`
   },
   wassup: {
-    morning: name => `Wassup ${name} 👋☀️`,
-    afternoon: name => `Wassup ${name} 😎🔥`,
-    night: name => `Wassup ${name} 🌙✨`
+    morning: n => `Wassup ${n} ☀️`,
+    afternoon: n => `Wassup ${n} 😎`,
+    night: n => `Wassup ${n} 🌙`
   },
   semaje: {
-    morning: name => `Semaje ${name} 😄☀️\nUko aje?`,
-    afternoon: name => `Semaje ${name} 🔥😎`,
-    night: name => `Semaje ${name} 🌙\nPoa?`
+    morning: n => `Semaje ${n} ☀️`,
+    afternoon: n => `Semaje ${n} 😄`,
+    night: n => `Semaje ${n} 🌙`
   }
 };
 
 module.exports = async (conn, msg) => {
-  try {
-    if (!msg.message) return;
-    if (msg.key.fromMe) return;
+  if (!msg.message) return false;
+  if (msg.key.fromMe) return false;
 
-    const from = msg.key.remoteJid;
-    const isGroup = from.endsWith('@g.us');
+  const from = msg.key.remoteJid;
+  const isGroup = from.endsWith('@g.us');
+  if (isGroup && !ENABLE_IN_GROUPS) return false;
+  if (!isGroup && !ENABLE_IN_DMS) return false;
 
-    // Respect DM / Group settings
-    if (isGroup && !ENABLE_IN_GROUPS) return;
-    if (!isGroup && !ENABLE_IN_DMS) return;
+  const text =
+    msg.message.conversation ||
+    msg.message.extendedTextMessage?.text ||
+    '';
 
-    const sender =
-      msg.key.participant || msg.key.remoteJid;
-    const senderId = sender.split('@')[0];
-    const pushname = msg.pushName || 'there';
+  const body = text.toLowerCase().trim();
+  if (!triggers.includes(body)) return false;
 
-    const text =
-      msg.message.conversation ||
-      msg.message.extendedTextMessage?.text ||
-      '';
+  const sender = msg.key.participant || msg.key.remoteJid;
+  const senderId = sender.split('@')[0];
+  const now = Date.now();
 
-    if (!text) return;
-
-    const body = text.toLowerCase().trim();
-
-    // Only trigger on exact greeting
-    if (!greetingTriggers.includes(body)) return;
-
-    // Rate limit check
-    const now = Date.now();
-    const lastTime = greetingCooldown.get(senderId);
-    if (lastTime && now - lastTime < COOLDOWN_MINUTES * 60 * 1000) {
-      return;
-    }
-
-    greetingCooldown.set(senderId, now);
-
-    const timeOfDay = getTimeGreeting();
-    const replyText =
-      replies[body]?.[timeOfDay]?.(pushname);
-
-    if (!replyText) return;
-
-    await conn.sendMessage(from, {
-      text: replyText,
-      mentions: [sender]
-    });
-
-  } catch (e) {
-    // greetings should NEVER crash the bot
+  if (cooldown.has(senderId) && now - cooldown.get(senderId) < COOLDOWN_MINUTES * 60000) {
+    return true; // already handled
   }
+
+  cooldown.set(senderId, now);
+
+  const name = msg.pushName || 'there';
+  const reply = replies[body][timeOfDay()](name);
+
+  await conn.sendMessage(from, {
+    text: reply,
+    mentions: [sender]
+  });
+
+  return true; // 🔥 IMPORTANT
 };
