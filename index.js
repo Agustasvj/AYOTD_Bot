@@ -29,6 +29,8 @@ let presenceIntervalId = null;
 require('./plugins/vv');
 require('./plugins/alive');
 require('./plugins/anti');
+require('./plugins/greetings');
+
 
 // if (!config.SESSION_ID) throw new Error('Please set your SESSION_ID in Heroku config vars.');
 if (!config.OWNER_NUMBER) console.warn('WARNING: OWNER_NUMBER not set. Owner commands will fail.');
