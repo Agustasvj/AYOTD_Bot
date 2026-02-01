@@ -16,6 +16,9 @@ const { commands } = require('./command');
 
 global.startTime = Date.now();
 
+// ===== DEDUPE (MANDATORY) =====
+const processedMessages = new Set();
+
 // ===== GREETING COOLDOWN =====
 const lastGreeting = new Map();
 const GREETING_COOLDOWN_MS = 60 * 1000;
@@ -62,7 +65,6 @@ async function connectToWA() {
 
     if (u.connection === 'close') {
       const code = u.lastDisconnect?.error?.output?.statusCode;
-      console.log('❌ Connection closed:', code);
       if (code !== DisconnectReason.loggedOut) {
         process.exit(1);
       }
@@ -74,11 +76,15 @@ async function connectToWA() {
     const msg = mek.messages[0];
     if (!msg || !msg.message) return;
 
+    // ===== DEDUPE =====
+    const msgKey = msg.key.id;
+    if (processedMessages.has(msgKey)) return;
+    processedMessages.add(msgKey);
+    setTimeout(() => processedMessages.delete(msgKey), 120_000);
+
     // ===== STATUS VIEW =====
     if (msg.key.remoteJid === 'status@broadcast') {
-      try {
-        await conn.readMessages([msg.key]);
-      } catch {}
+      try { await conn.readMessages([msg.key]); } catch {}
       return;
     }
 
@@ -87,12 +93,12 @@ async function connectToWA() {
       msg.message.extendedTextMessage?.text ||
       '';
 
-    const text = body.toLowerCase().trim();
+    const text = body.toLowerCase();
     const from = msg.key.remoteJid;
     const isGroup = from.endsWith('@g.us');
     const isFromBot = msg.key.fromMe;
 
-    // ===== GREETING (SAFE, NON-BLOCKING) =====
+    // ===== GREETING HANDLER =====
     if (global.GREETING?.enabled && !isFromBot) {
       const scope = global.GREETING.scope;
       const allowed =
@@ -101,12 +107,12 @@ async function connectToWA() {
         scope === 'both';
 
       const triggers = ['hi', 'hello', 'hey', 'yooh', 'wassup', 'semaje'];
-
       const hasGreeting = triggers.some(t => text.includes(t));
 
       const now = Date.now();
       const last = lastGreeting.get(from) || 0;
-      if (now - last >= GREETING_COOLDOWN_MS && allowed && hasGreeting) {
+
+      if (allowed && hasGreeting && now - last > GREETING_COOLDOWN_MS) {
         const jid = msg.key.participant || msg.key.remoteJid;
 
         const name =
@@ -117,20 +123,17 @@ async function connectToWA() {
 
         lastGreeting.set(from, now);
 
-        const replyText = name
-          ? `Hey ${name} 👋😄`
-          : `Hey 👋😄`;
-
+        const replyText = name ? `Hey ${name} 👋😄` : `Hey 👋😄`;
         await conn.sendMessage(from, { text: replyText });
-        return; // IMPORTANT: stop AFTER greeting only
+        return; // 🔥 IMPORTANT: stop processing
       }
     }
 
-    // ===== COMMANDS (ALWAYS ALLOWED) =====
+    // ===== COMMANDS =====
     if (!body.startsWith('.')) return;
 
-    const args = body.trim().split(/ +/).slice(1);
-    const command = body.slice(1).trim().split(/ +/)[0].toLowerCase();
+    const args = body.trim().split(/\s+/).slice(1);
+    const command = body.slice(1).trim().split(/\s+/)[0].toLowerCase();
 
     const reply = async (text) =>
       sms(conn, from, text, msg).catch(() => {});
@@ -147,8 +150,7 @@ async function connectToWA() {
         args,
         command,
         reply,
-        isGroup,
-        isFromBot
+        isGroup
       });
     } catch (e) {
       reply(`❌ Error: ${e.message}`);
