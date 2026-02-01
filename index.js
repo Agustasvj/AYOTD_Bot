@@ -102,25 +102,30 @@ async function connectToWA() {
     const from = msg.key.remoteJid;
     const isGroup = from.endsWith('@g.us');
 
-    // ===== GREETING (ANTI-STYLE) =====
-    if (global.GREETING.enabled && !msg.key.fromMe) {
-      const scope = global.GREETING.scope;
-      const allowed =
-        (scope === 'dm' && !isGroup) ||
-        (scope === 'group' && isGroup) ||
-        scope === 'both';
 
-      const triggers = ['hi', 'hello', 'hey', 'yooh', 'wassup', 'semaje'];
-      const text = body.toLowerCase().trim();
-
-      if (allowed && triggers.includes(text)) {
-        const name = msg.pushName || 'there';
-        await conn.sendMessage(from, {
-          text: `Hey ${name} 👋😄`
-        });
-        return;
+      // ===== GREETING ENFORCEMENT =====
+      if (
+        global.GREETING?.enabled &&
+        !msg.key.fromMe
+      ) {
+        const scope = global.GREETING.scope;
+        const allowed =
+          (scope === 'dm' && !isGroup) ||
+          (scope === 'group' && isGroup) ||
+          scope === 'both';
+      
+        const triggers = ['hi', 'hello', 'hey', 'yooh', 'wassup', 'semaje'];
+        const text = body.toLowerCase().trim();
+      
+        if (allowed && triggers.includes(text)) {
+          const name = msg.pushName || 'there';
+          await conn.sendMessage(from, {
+            text: `Hey ${name} 👋😄`
+          });
+          return; // 🔥 stop further processing
+        }
       }
-    }
+
 
     // ===== COMMANDS =====
     if (!body.startsWith('.')) return;
