@@ -1,6 +1,6 @@
 const { cmd } = require('../command');
 
-// ===== GLOBAL STATE (default OFF) =====
+// ===== GLOBAL STATE =====
 if (!global.GREETING) {
   global.GREETING = {
     enabled: false,
@@ -8,54 +8,42 @@ if (!global.GREETING) {
   };
 }
 
-function setScope(value) {
-  const v = String(value || '').toLowerCase();
-  return v === 'dm' || v === 'group' ? v : 'both';
+function parseScope(v) {
+  const s = String(v || '').toLowerCase();
+  return ['dm', 'group', 'both'].includes(s) ? s : 'both';
 }
 
-// ===== MENU =====
 cmd({
   pattern: 'greeting',
   alias: ['greet'],
-  desc: 'Greeting controls',
+  desc: 'Configure greeting',
   category: 'main',
   filename: __filename
-}, async (conn, mek, m, { reply }) => {
-  const g = global.GREETING;
-  await reply(
-    `Greeting Status\n\n` +
-    `Status: ${g.enabled ? 'ON' : 'OFF'}\n` +
-    `Scope: ${g.scope}\n\n` +
-    `Commands:\n` +
-    `.greeting on|off\n` +
-    `.greeting scope dm|group|both`
+}, async (conn, mek, m, { args, reply }) => {
+
+  // .greeting off
+  if (args[0] === 'off') {
+    global.GREETING.enabled = false;
+    return reply('❌ Greeting disabled');
+  }
+
+  // .greeting on dm|group|both
+  if (args[0] === 'on') {
+    const scope = parseScope(args[1]);
+    global.GREETING.enabled = true;
+    global.GREETING.scope = scope;
+    return reply(`✅ Greeting enabled (scope: ${scope})`);
+  }
+
+  // fallback / help
+  reply(
+    `Greeting usage:\n\n` +
+    `.greeting on dm\n` +
+    `.greeting on group\n` +
+    `.greeting on both\n` +
+    `.greeting off\n\n` +
+    `Current:\n` +
+    `Status: ${global.GREETING.enabled ? 'ON' : 'OFF'}\n` +
+    `Scope: ${global.GREETING.scope}`
   );
-});
-
-// ===== ON / OFF =====
-cmd({
-  pattern: 'greeting',
-  desc: 'Toggle greeting',
-  category: 'main',
-  filename: __filename
-}, async (conn, mek, m, { args, reply }) => {
-  const state = (args[0] || '').toLowerCase();
-
-  if (!['on', 'off'].includes(state)) return;
-
-  global.GREETING.enabled = state === 'on';
-  await reply(`Greeting ${state.toUpperCase()}`);
-});
-
-// ===== SCOPE =====
-cmd({
-  pattern: 'greetingscope',
-  alias: ['gscope'],
-  desc: 'Set greeting scope',
-  category: 'main',
-  filename: __filename
-}, async (conn, mek, m, { args, reply }) => {
-  const scope = setScope(args[0]);
-  global.GREETING.scope = scope;
-  await reply(`Greeting scope set to ${scope}`);
 });
