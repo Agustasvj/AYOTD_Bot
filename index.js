@@ -27,7 +27,9 @@ require('./plugins/greeting');
 
 // ===== SESSION =====
 const sessionPath = './temp/auth';
-if (!fs.existsSync(sessionPath)) fs.mkdirSync(sessionPath, { recursive: true });
+if (!fs.existsSync(sessionPath)) {
+  fs.mkdirSync(sessionPath, { recursive: true });
+}
 
 try {
   const decoded = Buffer.from(config.SESSION_ID, 'base64').toString('utf-8');
@@ -35,7 +37,7 @@ try {
     `${sessionPath}/creds.json`,
     JSON.stringify(JSON.parse(decoded), null, 2)
   );
-} catch {
+} catch (e) {
   throw new Error('Invalid SESSION_ID');
 }
 
@@ -63,7 +65,7 @@ async function connectToWA() {
       const code = u.lastDisconnect?.error?.output?.statusCode;
       console.log('❌ Connection closed:', code);
       if (code !== DisconnectReason.loggedOut) {
-        process.exit(1); // let host restart
+        process.exit(1);
       }
     }
   });
@@ -95,46 +97,42 @@ async function connectToWA() {
     const from = msg.key.remoteJid;
     const isGroup = from.endsWith('@g.us');
 
-    // ===== GREETING (ANTI-STYLE) =====
+    // ===== GREETING =====
     const isFromBot = msg.key.fromMe;
     const ownerJid = config.OWNER_NUMBER
       ? `${config.OWNER_NUMBER}@s.whatsapp.net`
       : null;
     const isOwnerDM = ownerJid && from === ownerJid;
 
-    if (
-      global.GREETING?.enabled &&
-      (!isFromBot || isOwnerDM)
-    ) {
+    if (global.GREETING?.enabled && (!isFromBot || isOwnerDM)) {
       const scope = global.GREETING.scope;
       const allowed =
         (scope === 'dm' && !isGroup) ||
         (scope === 'group' && isGroup) ||
         scope === 'both';
 
-        const triggers = ['hi', 'hello', 'hey', 'yooh', 'wassup', 'semaje'];
-        const text = body.toLowerCase().trim();
-        
-        const matchedTrigger = triggers.find(t => t === text);
-        if (allowed && matchedTrigger) {
-          const jid = msg.key.participant || msg.key.remoteJid;
-          const name =
-            msg.pushName ||
-            conn.contacts?.[jid]?.name ||
-            conn.contacts?.[jid]?.notify ||
-            jid.split('@')[0];
-        
-          // Capitalise trigger nicely
-          const prettyTrigger =
-            matchedTrigger.charAt(0).toUpperCase() + matchedTrigger.slice(1);
-        
-          await conn.sendMessage(from, {
-            text: `${prettyTrigger} ${name}😄`
-          });
-        
-          return;
-        }
+      const triggers = ['hi', 'hello', 'hey', 'yooh', 'wassup', 'semaje'];
+      const text = body.toLowerCase().trim();
 
+      const matched = triggers.find(t => t === text);
+
+      if (allowed && matched) {
+        const jid = msg.key.participant || msg.key.remoteJid;
+        const name =
+          msg.pushName ||
+          conn.contacts?.[jid]?.name ||
+          conn.contacts?.[jid]?.notify ||
+          jid.split('@')[0];
+
+        const pretty =
+          matched.charAt(0).toUpperCase() + matched.slice(1);
+
+        await conn.sendMessage(from, {
+          text: `${pretty} ${name} 👋😄`
+        });
+        return;
+      }
+    }
 
     // ===== COMMANDS =====
     if (!body.startsWith('.')) return;
@@ -168,6 +166,7 @@ async function connectToWA() {
 setTimeout(connectToWA, 4000);
 
 // ===== HEALTH SERVER =====
-http.createServer((_, res) => {
+http.createServer((req, res) => {
+  res.writeHead(200);
   res.end('Sierra MD running');
 }).listen(process.env.PORT || 10000, '0.0.0.0');
