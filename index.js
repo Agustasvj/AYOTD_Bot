@@ -130,8 +130,8 @@ async function connectToWA() {
         lastGreeting.set(from, now);
 
         const replyText = name
-          ? `¿Cómo estás? ${name}, I’m offline right now — leave your message and I’ll reply soon.`
-          : `¿Cómo estás? I’m offline right now — leave your message and I’ll reply soon.`;
+          ? `¿Cómo estás? ✨ ${name}, I’m offline right now — leave your message and I’ll reply soon 💬`
+          : `¿Cómo estás? ✨ I’m offline right now — leave your message and I’ll reply soon 💬`;
 
         await conn.sendMessage(from, { text: replyText });
         return;
