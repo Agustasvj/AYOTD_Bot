@@ -112,17 +112,29 @@ async function connectToWA() {
         (scope === 'group' && isGroup) ||
         scope === 'both';
 
-      const triggers = ['hi', 'hello', 'hey', 'yooh', 'wassup', 'semaje'];
-      const text = body.toLowerCase().trim();
+        const triggers = ['hi', 'hello', 'hey', 'yooh', 'wassup', 'semaje'];
+        const text = body.toLowerCase().trim();
+        
+        const matchedTrigger = triggers.find(t => t === text);
+        if (allowed && matchedTrigger) {
+          const jid = msg.key.participant || msg.key.remoteJid;
+          const name =
+            msg.pushName ||
+            conn.contacts?.[jid]?.name ||
+            conn.contacts?.[jid]?.notify ||
+            jid.split('@')[0];
+        
+          // Capitalise trigger nicely
+          const prettyTrigger =
+            matchedTrigger.charAt(0).toUpperCase() + matchedTrigger.slice(1);
+        
+          await conn.sendMessage(from, {
+            text: `${prettyTrigger} ${name}😄`
+          });
+        
+          return;
+        }
 
-      if (allowed && triggers.includes(text)) {
-        const name = msg.pushName || 'there';
-        await conn.sendMessage(from, {
-          text: `Hey ${name} 👋😄`
-        });
-        return;
-      }
-    }
 
     // ===== COMMANDS =====
     if (!body.startsWith('.')) return;
