@@ -29,7 +29,7 @@ let presenceIntervalId = null;
 require('./plugins/vv');
 require('./plugins/alive');
 require('./plugins/anti');
-require('./plugins/greetings');
+require('./plugins/greeting');
 
 
 // if (!config.SESSION_ID) throw new Error('Please set your SESSION_ID in Heroku config vars.');
