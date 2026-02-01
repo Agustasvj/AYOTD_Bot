@@ -15,16 +15,18 @@ const { sms } = require('./lib/msg');
 const config = require('./config');
 const { commands } = require('./command');
 
+// 🔔 handler-type plugin
+const greetingPlugin = require('./plugins/greeting');
+
 global.startTime = Date.now();
 
-// 🔒 STRONG DEDUPE (chat + message)
+// 🔒 STRONG DEDUPE
 const processedMessages = new Map();
 
-// Load side-effect plugins
+// side-effect plugins
 require('./plugins/vv');
 require('./plugins/alive');
 require('./plugins/anti');
-require('./plugins/greeting');
 
 // ===== SESSION =====
 const sessionPath = './temp/auth';
@@ -61,13 +63,18 @@ async function connectToWA() {
   conn.ev.on('creds.update', saveCreds);
 
   conn.ev.on('connection.update', (u) => {
-    if (u.connection === 'close') {
-      if (u.lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut) {
-        connectToWA();
-      }
-    }
     if (u.connection === 'open') {
       console.log('📡 Connected to WhatsApp!');
+    }
+
+    if (u.connection === 'close') {
+      const code = u.lastDisconnect?.error?.output?.statusCode;
+      console.log('❌ Connection closed:', code);
+
+      // Let Render / PM2 restart cleanly
+      if (code !== DisconnectReason.loggedOut) {
+        process.exit(1);
+      }
     }
   });
 
@@ -78,18 +85,14 @@ async function connectToWA() {
     const msg = mek.messages[0];
     if (!msg || !msg.message) return;
 
-    const keyId = msg.key.id;
-    const chatId = msg.key.remoteJid;
-    const dedupeKey = `${chatId}:${keyId}`;
-
-    // 🔒 HARD BLOCK DUPLICATES
+    const dedupeKey = `${msg.key.remoteJid}:${msg.key.id}`;
     if (processedMessages.has(dedupeKey)) return;
     processedMessages.set(dedupeKey, Date.now());
     setTimeout(() => processedMessages.delete(dedupeKey), 120_000);
 
-    // ===== GREETING PLUGIN =====
+    // 🔔 GREETING PLUGIN (CALLED PROPERLY)
     const greeted = await greetingPlugin(conn, msg);
-    if (greeted) return; // 🔥 STOP HERE – no double replies
+    if (greeted) return; // 🔥 stop further processing
 
     // ===== COMMANDS =====
     const body =
@@ -99,9 +102,9 @@ async function connectToWA() {
 
     if (!body.startsWith(prefix)) return;
 
+    const from = msg.key.remoteJid;
     const args = body.trim().split(/ +/).slice(1);
     const command = body.slice(prefix.length).trim().split(/ +/)[0].toLowerCase();
-    const from = msg.key.remoteJid;
 
     const reply = async (text) =>
       sms(conn, from, text, msg).catch(() => {});
