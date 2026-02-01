@@ -6,52 +6,60 @@ const {
   Browsers,
   downloadContentFromMessage
 } = require('@whiskeysockets/baileys');
+
 const fs = require('fs');
-const path = require('path');
 const http = require('http');
 const P = require('pino');
+
 const { readEnv } = require('./lib/database');
 const { sms } = require('./lib/msg');
 const config = require('./config');
 const { commands } = require('./command');
 
+// 👉 Greeting plugin
+const greetingPlugin = require('./plugins/greeting');
+
 global.startTime = Date.now();
 
-// In-memory cache for recent messages (by message ID)
-const recentMessages = new Map(); // key.id -> { from, sender, content, ts, isGroup }
-const recentMedia = new Map(); // key.id -> { type: 'image'|'video', buffer, caption, from, sender, ts, isGroup }
+// ===== DEDUPE SET (IMPORTANT) =====
+const processedMessages = new Set();
 
-// One-time welcome and presence interval guard
+// In-memory cache for anti-delete/edit
+const recentMessages = new Map();
+const recentMedia = new Map();
+
+// One-time welcome + presence guard
 let hasWelcomed = false;
 let presenceIntervalId = null;
 
-// Load plugins
+// Load other plugins (side-effect ones)
 require('./plugins/vv');
 require('./plugins/alive');
 require('./plugins/anti');
-require('./plugins/greeting');
 
+if (!config.OWNER_NUMBER) {
+  console.warn('WARNING: OWNER_NUMBER not set.');
+} else {
+  console.log(`[Setup] OWNER_NUMBER: ${config.OWNER_NUMBER}`);
+}
 
-// if (!config.SESSION_ID) throw new Error('Please set your SESSION_ID in Heroku config vars.');
-if (!config.OWNER_NUMBER) console.warn('WARNING: OWNER_NUMBER not set. Owner commands will fail.');
-else console.log(`[Setup] OWNER_NUMBER: ${config.OWNER_NUMBER}`);
-
+// ===== SESSION SETUP =====
 const sessionPath = './temp/auth';
 if (!fs.existsSync(sessionPath)) {
   fs.mkdirSync(sessionPath, { recursive: true });
 }
 
-// Read and decode SESSION_ID
-let sessionData;
 try {
-  const sessionDataJson = Buffer.from(config.SESSION_ID, 'base64').toString('utf-8');
-  sessionData = JSON.parse(sessionDataJson);
-  fs.writeFileSync(`${sessionPath}/creds.json`, JSON.stringify(sessionData, null, 2));
+  const decoded = Buffer.from(config.SESSION_ID, 'base64').toString('utf-8');
+  fs.writeFileSync(
+    `${sessionPath}/creds.json`,
+    JSON.stringify(JSON.parse(decoded), null, 2)
+  );
 } catch (e) {
-  console.error(`[Session Error] Failed to decode SESSION_ID: ${e.message}`);
-  throw new Error('Invalid SESSION_ID format. Ensure it’s valid base64-encoded JSON.');
+  throw new Error('Invalid SESSION_ID format');
 }
 
+// ===== CONNECT FUNCTION =====
 async function connectToWA() {
   const envConfig = await readEnv();
   const prefix = envConfig.PREFIX;
@@ -61,303 +69,140 @@ async function connectToWA() {
   console.log(`[Setup] ALWAYS_ONLINE: ${alwaysOnline}`);
   console.log(`[Setup] AUTO_LIKE_STATUS: ${autoLikeStatus}`);
 
-  console.log('Connecting SIERRA MD...');
   const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
   const { version } = await fetchLatestWaWebVersion();
 
   const conn = makeWASocket({
     logger: P({ level: 'silent' }),
-    printQRInTerminal: true,
     browser: Browsers.macOS('Chrome'),
-    syncFullHistory: true,
     auth: state,
     version,
-    defaultQueryTimeoutMs: 60000,
-    keepAliveIntervalMs: 30000,
+    syncFullHistory: false, // 👈 important
+    keepAliveIntervalMs: 30000
   });
 
-  conn.ev.on('connection.update', async (update) => {
+  conn.ev.on('creds.update', saveCreds);
+
+  // ===== CONNECTION UPDATES =====
+  conn.ev.on('connection.update', (update) => {
     const { connection, lastDisconnect } = update;
-    console.log('Connection update:', connection, lastDisconnect?.error?.output?.statusCode, lastDisconnect?.error?.message);
+    console.log(
+      'Connection update:',
+      connection,
+      lastDisconnect?.error?.output?.statusCode
+    );
 
     if (connection === 'close') {
-      console.log('Connection closed! Reconnecting...');
       if (presenceIntervalId) {
         clearInterval(presenceIntervalId);
         presenceIntervalId = null;
       }
-      if (lastDisconnect.error?.output.statusCode !== DisconnectReason.loggedOut) {
+      if (lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut) {
         connectToWA();
       }
-    } else if (connection === 'open') {
+    }
+
+    if (connection === 'open') {
       console.log('📡 Connected to WhatsApp!');
 
-      // Send welcome message to owner (only once per process)
       if (!hasWelcomed && config.OWNER_NUMBER) {
         hasWelcomed = true;
-        const ownerJid = `${config.OWNER_NUMBER}@s.whatsapp.net`;
-        const welcomeMessage = `
-╔═══════════════════◇
-║『 Sierra MD CONNECTED』
-║ ✨Sierra-MD 🔥
-║ ✨Sierra 🔥
-╚══════════════════╝
-________________________
-╔═════════════════════◇
-║『 Sierra MD ONLINE 』
-║ ❍ Botname - Sierra MD
-║ ❍ Prefix  - ${prefix}
-╚═══════════════════╝
- 𒂀 Sierra MD`;
-        try {
-          await conn.sendMessage(ownerJid, { text: welcomeMessage }, { timeout: 60000 });
-        } catch (e) {
-          console.error(`[Welcome Error] Failed: ${e.message}`);
-        }
+        conn.sendMessage(
+          `${config.OWNER_NUMBER}@s.whatsapp.net`,
+          { text: `Sierra MD is ONLINE ✅\nPrefix: ${prefix}` }
+        ).catch(() => {});
       }
 
       if (alwaysOnline && !presenceIntervalId) {
-        presenceIntervalId = setInterval(async () => {
-          try {
-            if (conn.user && conn.ws && conn.ws.readyState === 1) {
-              await conn.sendPresenceUpdate('available');
-            }
-          } catch (e) {
-            console.error(`[Always Online Error] ${e.message}`);
-          }
+        presenceIntervalId = setInterval(() => {
+          conn.sendPresenceUpdate('available').catch(() => {});
         }, 10000);
       }
     }
   });
 
-  conn.ev.on('creds.update', saveCreds);
-
-  // Capture normal messages into cache for anti-delete/edit
+  // ===== MESSAGE HANDLER =====
   conn.ev.on('messages.upsert', async (mek) => {
+    if (mek.type !== 'notify') return;
+
     const msg = mek.messages[0];
+    if (!msg || !msg.message) return;
 
-    // Status auto-read and auto-like
-    if (msg.key && msg.key.remoteJid === 'status@broadcast') {
-      try {
-        await conn.readMessages([msg.key]);
-
-        if (autoLikeStatus && msg.key.participant) {
-          const likeEmoji = process.env.AUTO_STATUS_LIKE_EMOJI || '❤️';
-          try {
-            await conn.sendMessage(
-              'status@broadcast',
-              {
-                react: {
-                  text: likeEmoji,
-                  key: msg.key
-                }
-              },
-              {
-                statusJidList: [msg.key.participant, conn.user.id ? conn.user.id.split(':')[0] + '@s.whatsapp.net' : '']
-              }
-            );
-          } catch (e) {
-            // Silent failure
-          }
-        }
-      } catch (e) {
-        // Silent failure
-      }
-      return;
-    }
-
-    if (!msg.message || msg.key.remoteJid === 'status@broadcast') return;
-
-    const fromJid = msg.key.remoteJid;
-    const isGroup = (fromJid || '').endsWith('@g.us');
     const keyId = msg.key.id;
-    const senderJid = msg.key.fromMe ? conn.user.id : msg.key.participant || msg.key.remoteJid;
-    const ownerJid = config.OWNER_NUMBER ? `${config.OWNER_NUMBER}@s.whatsapp.net` : '';
 
-    // Determine caching rule:
-    // - In owner's personal DM (chat with ownerJid), cache BOTH directions (for testing)
-    // - In all other chats (DMs and groups), cache ONLY messages not sent by the bot (i.e., not fromMe)
-    const isOwnerPersonalDM = !isGroup && ownerJid && fromJid === ownerJid;
-    const shouldCache = isOwnerPersonalDM ? true : !msg.key.fromMe;
+    // ===== DEDUPE =====
+    if (processedMessages.has(keyId)) return;
+    processedMessages.add(keyId);
+    setTimeout(() => processedMessages.delete(keyId), 60_000);
 
-    // Cache text content per rules
-    if (keyId && shouldCache) {
-      const body = msg.message.conversation || msg.message.extendedTextMessage?.text || '';
-      recentMessages.set(keyId, {
-        from: fromJid,
-        sender: senderJid,
-        content: body,
-        ts: Date.now(),
-        isGroup
-      });
-      if (recentMessages.size > 500) {
-        const firstKey = recentMessages.keys().next().value;
-        recentMessages.delete(firstKey);
-      }
-    }
-
-    // If anti-delete is enabled and caching is allowed for this message, pre-download media (image/video) for recovery
+    // ===== RUN GREETING PLUGIN FIRST =====
     try {
-      const antiEnabled = !!(global.ANTI && global.ANTI.antidelete && global.ANTI.antidelete.enabled);
-      if (antiEnabled && keyId && shouldCache) {
-        let mediaType = null;
-        let contentNode = null;
-        if (msg.message.imageMessage) {
-          mediaType = 'image';
-          contentNode = msg.message.imageMessage;
-        } else if (msg.message.videoMessage) {
-          mediaType = 'video';
-          contentNode = msg.message.videoMessage;
-        }
-        if (mediaType && contentNode) {
-          const stream = await downloadContentFromMessage(contentNode, mediaType);
-          let buffer = Buffer.from([]);
-          for await (const chunk of stream) buffer = Buffer.concat([buffer, chunk]);
-          recentMedia.set(keyId, {
-            type: mediaType,
-            buffer,
-            caption: contentNode.caption || '',
-            from: fromJid,
-            sender: senderJid,
-            ts: Date.now(),
-            isGroup
-          });
-          if (recentMedia.size > 200) {
-            const firstKey = recentMedia.keys().next().value;
-            recentMedia.delete(firstKey);
-          }
-        }
-      }
-    } catch (e) {
-      // Silent failure for media caching
-    }
+      await greetingPlugin(conn, msg);
+    } catch {}
 
-    const m = msg;
-    const from = fromJid;
-    const sender = senderJid;
-    const senderNumber = sender.split('@')[0].split(':')[0];
+    // ===== STATUS HANDLING =====
+    if (msg.key.remoteJid === 'status@broadcast') return;
+
+    const from = msg.key.remoteJid;
+    const sender = msg.key.participant || msg.key.remoteJid;
+    const senderNumber = sender.split('@')[0];
     const botNumber = conn.user.id.split(':')[0];
-    const botNumber2 = conn.user.id;
     const pushname = msg.pushName || 'unknown';
-    const body = msg.message.conversation || msg.message.extendedTextMessage?.text || '';
-    const args = body.trim().split(/ +/).slice(1);
-    const command = body.slice(prefix.length).trim().split(/ +/).shift().toLowerCase();
+
+    const body =
+      msg.message.conversation ||
+      msg.message.extendedTextMessage?.text ||
+      '';
+
     const isCmd = body.startsWith(prefix);
+    if (!isCmd) return;
+
+    const args = body.trim().split(/ +/).slice(1);
+    const command = body.slice(prefix.length).trim().split(/ +/)[0].toLowerCase();
     const q = args.join(' ');
 
     const reply = async (text) => {
-      try {
-        await sms(conn, from, text, msg, { timeout: 60000 });
-      } catch (e) {
-        console.error(`[Reply Error] Failed: ${e.message}`);
-      }
+      await sms(conn, from, text, msg).catch(() => {});
     };
 
-    if (!isCmd) return;
-
-    const matchedCmd = commands.find(cmd => cmd.pattern === command || (cmd.alias && cmd.alias.includes(command)));
+    const matchedCmd = commands.find(
+      (c) => c.pattern === command || c.alias?.includes(command)
+    );
     if (!matchedCmd) return;
 
-    const isOwner = senderNumber === config.OWNER_NUMBER || senderNumber === botNumber;
+    const isOwner =
+      senderNumber === config.OWNER_NUMBER || senderNumber === botNumber;
+
     if (matchedCmd.category === 'owner' && !isOwner) {
-      await reply('⚠️ This command is restricted to the bot owner only.');
-      return;
+      return reply('⚠️ Owner only command.');
     }
 
     try {
-      await matchedCmd.function(conn, msg, m, {
-        from, quoted: msg, body, isCmd, command, args, q, sender,
-        senderNumber, botNumber2, botNumber, pushname, isOwner, reply
+      await matchedCmd.function(conn, msg, msg, {
+        from,
+        body,
+        args,
+        q,
+        sender,
+        senderNumber,
+        botNumber,
+        pushname,
+        isOwner,
+        reply
       });
     } catch (e) {
-      console.error(`[Command Error] ${command}: ${e.message}`);
-      await reply(`❌ Error: ${e.message}`);
-    }
-  });
-
-  // Anti-delete/edit updates
-  conn.ev.on('messages.update', (updates) => {
-    for (const update of updates) {
-      if (!update || !update.key || !update.key.id) continue;
-      const id = update.key.id;
-      const cached = recentMessages.get(id);
-      const cachedMedia = recentMedia.get(id);
-      if (!cached && !cachedMedia) continue;
-
-      const isGroup = (cached?.isGroup) || (cachedMedia?.isGroup) || false;
-      const debugAnti = process.env.DEBUG_ANTI === 'true';
-      if (debugAnti) {
-        try { console.log('[ANTI DEBUG] messages.update raw:', JSON.stringify(update)); } catch {}
-      }
-
-      // Detect deletion (message becomes null)
-      if (update.update && update.update.message === null) {
-        const scope = global.ANTI?.antidelete?.scope || 'both';
-        const enabled = !!global.ANTI?.antidelete?.enabled;
-        if (enabled && !((scope === 'dm' && isGroup) || (scope === 'group' && !isGroup))) {
-          const to = (cached?.from) || (cachedMedia?.from);
-          const senderNum = ((cached?.sender) || (cachedMedia?.sender) || '').split('@')[0].split(':')[0];
-          if (cachedMedia) {
-            const caption = cachedMedia.caption ? `\nCaption: ${cachedMedia.caption}` : '';
-            if (cachedMedia.type === 'image') {
-              conn.sendMessage(to, { image: cachedMedia.buffer, caption: `Recovered a deleted image\nThis character 😏: ${senderNum}${caption}` }).catch(() => {});
-            } else if (cachedMedia.type === 'video') {
-              conn.sendMessage(to, { video: cachedMedia.buffer, caption: `Recovered a deleted video\nThis character 😏: ${senderNum}${caption}` }).catch(() => {});
-            }
-            recentMedia.delete(id);
-          } else if (cached) {
-            const text = `Recovered a deleted message\nThis character 😏: ${senderNum}\nDeleted this 😭: ${cached.content || '(non-text or empty)'}`;
-            conn.sendMessage(to, { text }).catch(() => {});
-          }
-          recentMessages.delete(id);
-        }
-      }
-
-      // Detect edit (broader search for new text)
-      const containers = [
-        update.message,
-        update.update && update.update.message,
-        update.message && update.message.message,
-        update.message && update.message.editedMessage && update.message.editedMessage.message,
-        update.update && update.update.message && update.update.message.editedMessage && update.update.message.editedMessage.message
-      ].filter(Boolean);
-
-      let newBody = '';
-      for (const c of containers) {
-        const candidate = c.conversation || (c.extendedTextMessage && c.extendedTextMessage.text) || '';
-        if (candidate && typeof candidate === 'string') {
-          newBody = candidate;
-          break;
-        }
-      }
-
-      if (newBody) {
-        const prior = cached?.content || '';
-        if (prior && newBody !== prior) {
-          const scope = global.ANTI?.antiedit?.scope || 'both';
-          const enabled = !!global.ANTI?.antiedit?.enabled;
-          if (enabled && !((scope === 'dm' && isGroup) || (scope === 'group' && !isGroup))) {
-            const to = cached.from;
-            const senderNum = (cached.sender || '').split('@')[0].split(':')[0];
-            const text = `Edited message detected\nThis character 😏: ${senderNum}\nChanged this 😁: ${prior}\nTo this 😍: ${newBody}`;
-            conn.sendMessage(to, { text }).catch(() => {});
-            cached.content = newBody; // update cache
-          }
-        }
-      }
+      reply(`❌ Error: ${e.message}`);
     }
   });
 }
 
-setTimeout(() => connectToWA(), 4000);
+// ===== START =====
+setTimeout(connectToWA, 4000);
 
-// Minimal HTTP health server for Render Web Service
-const server = http.createServer((req, res) => {
+// ===== HEALTH SERVER =====
+http.createServer((_, res) => {
   res.writeHead(200, { 'Content-Type': 'text/plain' });
   res.end('Sierra MD running');
-});
-
-const PORT = process.env.PORT || 10000;
-server.listen(PORT, () => {
-  console.log(`HTTP server listening on ${PORT}`);
+}).listen(process.env.PORT || 10000, '0.0.0.0', () => {
+  console.log('HTTP server listening');
 });
