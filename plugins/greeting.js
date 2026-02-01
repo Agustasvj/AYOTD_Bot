@@ -1,43 +1,61 @@
-const TRIGGERS = ['hi', 'hello', 'hey', 'yooh', 'wassup', 'semaje'];
+const { cmd } = require('../command');
 
-module.exports = async (conn, msg) => {
-  if (!msg.message) return false;
-  if (msg.key.fromMe) return false;
+// ===== GLOBAL STATE (default OFF) =====
+if (!global.GREETING) {
+  global.GREETING = {
+    enabled: false,
+    scope: 'both' // dm | group | both
+  };
+}
 
-  const cfg = global.RUNTIME.GREETING;
-  if (!cfg?.enabled) return false;
+function setScope(value) {
+  const v = String(value || '').toLowerCase();
+  return v === 'dm' || v === 'group' ? v : 'both';
+}
 
-  const from = msg.key.remoteJid;
-  const isGroup = from.endsWith('@g.us');
+// ===== MENU =====
+cmd({
+  pattern: 'greeting',
+  alias: ['greet'],
+  desc: 'Greeting controls',
+  category: 'main',
+  filename: __filename
+}, async (conn, mek, m, { reply }) => {
+  const g = global.GREETING;
+  await reply(
+    `Greeting Status\n\n` +
+    `Status: ${g.enabled ? 'ON' : 'OFF'}\n` +
+    `Scope: ${g.scope}\n\n` +
+    `Commands:\n` +
+    `.greeting on|off\n` +
+    `.greeting scope dm|group|both`
+  );
+});
 
-  const allowed =
-    (cfg.scope === 'dm' && !isGroup) ||
-    (cfg.scope === 'group' && isGroup) ||
-    cfg.scope === 'both';
+// ===== ON / OFF =====
+cmd({
+  pattern: 'greeting',
+  desc: 'Toggle greeting',
+  category: 'main',
+  filename: __filename
+}, async (conn, mek, m, { args, reply }) => {
+  const state = (args[0] || '').toLowerCase();
 
-  if (!allowed) return false;
+  if (!['on', 'off'].includes(state)) return;
 
-  const text =
-    msg.message.conversation ||
-    msg.message.extendedTextMessage?.text ||
-    '';
+  global.GREETING.enabled = state === 'on';
+  await reply(`Greeting ${state.toUpperCase()}`);
+});
 
-  const body = text.toLowerCase().trim();
-  if (!TRIGGERS.includes(body)) return false;
-
-  const name = msg.pushName || 'there';
-
-  const hour = new Date().getHours();
-  const timeGreeting =
-    hour < 12 ? 'Buenos días' :
-    hour < 18 ? 'Buenas tardes' :
-    'Buenas noches';
-
-  console.log('[GREETING] replying to', name);
-
-  await conn.sendMessage(from, {
-    text: `Hey ${name} 👋😄\n${timeGreeting}!`
-  });
-
-  return true;
-};
+// ===== SCOPE =====
+cmd({
+  pattern: 'greetingscope',
+  alias: ['gscope'],
+  desc: 'Set greeting scope',
+  category: 'main',
+  filename: __filename
+}, async (conn, mek, m, { args, reply }) => {
+  const scope = setScope(args[0]);
+  global.GREETING.scope = scope;
+  await reply(`Greeting scope set to ${scope}`);
+});
