@@ -21,7 +21,7 @@ const processedMessages = new Set();
 
 // ===== AWAY COOLDOWN =====
 const lastAwayReply = new Map(); // chatJid -> timestamp
-const AWAY_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes
+const AWAY_COOLDOWN_MS = 60 * 60 * 1000; // 60 minutes
 
 // ===== LOAD PLUGINS =====
 require('./plugins/vv');
