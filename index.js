@@ -22,7 +22,7 @@ const OWNER_IDLE_MS = 10 * 60 * 1000;
 let lastOwnerActivity = Date.now();
 
 // ===== AWAY COOLDOWN =====
-const AWAY_COOLDOWN_MS = 5 * 60 * 1000;
+const AWAY_COOLDOWN_MS = 60 * 60 * 1000;
 const lastAwayReply = new Map();
 
 // ===== HARD DEDUPE =====
