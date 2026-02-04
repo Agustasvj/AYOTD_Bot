@@ -17,7 +17,19 @@ const { commands } = require('./command');
 
 global.startTime = Date.now();
 
-// ===== MESSAGE CACHE (DM ONLY) =====
+// ===== OWNER ACTIVITY (AUTO-AWAY) =====
+const OWNER_IDLE_MS = 10 * 60 * 1000;
+let lastOwnerActivity = Date.now();
+
+// ===== AWAY COOLDOWN =====
+const AWAY_COOLDOWN_MS = 5 * 60 * 1000;
+const lastAwayReply = new Map();
+
+// ===== HARD DEDUPE =====
+const processedMessages = new Set();
+const processedUpdates = new Set();
+
+// ===== ANTI CACHE (DM ONLY) =====
 const recentMessages = new Map();
 const recentMedia = new Map();
 
@@ -31,15 +43,11 @@ require('./plugins/away');
 const sessionPath = './temp/auth';
 if (!fs.existsSync(sessionPath)) fs.mkdirSync(sessionPath, { recursive: true });
 
-try {
-  const decoded = Buffer.from(config.SESSION_ID, 'base64').toString('utf-8');
-  fs.writeFileSync(
-    `${sessionPath}/creds.json`,
-    JSON.stringify(JSON.parse(decoded), null, 2)
-  );
-} catch {
-  throw new Error('Invalid SESSION_ID');
-}
+const decoded = Buffer.from(config.SESSION_ID, 'base64').toString('utf-8');
+fs.writeFileSync(
+  `${sessionPath}/creds.json`,
+  JSON.stringify(JSON.parse(decoded), null, 2)
+);
 
 // ===== CONNECT =====
 async function connectToWA() {
@@ -64,110 +72,124 @@ async function connectToWA() {
     }
   });
 
-  // ===== MESSAGE HANDLER =====
+  // ===== MESSAGE UPSERT =====
   conn.ev.on('messages.upsert', async (mek) => {
     if (mek.type !== 'notify') return;
 
     const msg = mek.messages[0];
     if (!msg || !msg.message) return;
 
+    const msgId = msg.key.id;
+    if (processedMessages.has(msgId)) return;
+    processedMessages.add(msgId);
+    setTimeout(() => processedMessages.delete(msgId), 120_000);
+
     const from = msg.key.remoteJid;
     const isGroup = from.endsWith('@g.us');
-    const keyId = msg.key.id;
+    const isFromBot = msg.key.fromMe;
 
-    // ===== STATUS =====
-    if (from === 'status@broadcast') return;
-
-    // ===== DM-ONLY CACHING =====
-    if (!isGroup && keyId) {
-      const body =
-        msg.message.conversation ||
-        msg.message.extendedTextMessage?.text ||
-        '';
-
-      if (!msg.key.fromMe || from === `${config.OWNER_NUMBER}@s.whatsapp.net`) {
-        recentMessages.set(keyId, {
-          from,
-          sender: msg.key.participant || from,
-          content: body,
-          ts: Date.now()
-        });
-      }
-
-      // cache media for anti-delete
-      try {
-        if (global.ANTI.antidelete.enabled) {
-          let type, node;
-          if (msg.message.imageMessage) {
-            type = 'image';
-            node = msg.message.imageMessage;
-          } else if (msg.message.videoMessage) {
-            type = 'video';
-            node = msg.message.videoMessage;
-          }
-
-          if (type && node) {
-            const stream = await downloadContentFromMessage(node, type);
-            let buffer = Buffer.from([]);
-            for await (const chunk of stream) buffer = Buffer.concat([buffer, chunk]);
-            recentMedia.set(keyId, { type, buffer, from });
-          }
-        }
-      } catch {}
+    // ===== STATUS VIEW (RESTORED) =====
+    if (from === 'status@broadcast') {
+      try { await conn.readMessages([msg.key]); } catch {}
+      return;
     }
 
-    // ===== COMMANDS =====
+    // ===== OWNER ACTIVITY =====
+    if (isFromBot) lastOwnerActivity = Date.now();
+
+    // ===== NORMAL TEXT =====
     const body =
       msg.message.conversation ||
       msg.message.extendedTextMessage?.text ||
+      msg.message.imageMessage?.caption ||
+      msg.message.videoMessage?.caption ||
       '';
 
-    if (body.startsWith('.')) {
-      const args = body.trim().split(/\s+/).slice(1);
-      const command = body.slice(1).split(/\s+/)[0].toLowerCase();
+    const text = body.trim();
 
-      const reply = (t) => sms(conn, from, t, msg).catch(() => {});
+    // ===== DM-ONLY CACHING (NO EXCEPTIONS) =====
+    if (!isGroup) {
+      recentMessages.set(msgId, {
+        from,
+        content: text,
+        ts: Date.now()
+      });
 
-      const matched = commands.find(
-        c => c.pattern === command || c.alias?.includes(command)
-      );
-      if (matched) {
-        await matched.function(conn, msg, msg, {
-          from,
-          body,
-          args,
-          command,
-          reply
-        });
+      if (msg.message.imageMessage || msg.message.videoMessage) {
+        const type = msg.message.imageMessage ? 'image' : 'video';
+        const node = msg.message.imageMessage || msg.message.videoMessage;
+        try {
+          const stream = await downloadContentFromMessage(node, type);
+          let buffer = Buffer.from([]);
+          for await (const c of stream) buffer = Buffer.concat([buffer, c]);
+          recentMedia.set(msgId, { type, buffer });
+        } catch {}
       }
+    }
+
+    // ===== AUTO-AWAY (DM ONLY) =====
+    const ownerOffline = Date.now() - lastOwnerActivity > OWNER_IDLE_MS;
+
+    if (ownerOffline && !isGroup && !isFromBot) {
+      const now = Date.now();
+      const last = lastAwayReply.get(from) || 0;
+
+      if (now - last > AWAY_COOLDOWN_MS) {
+        lastAwayReply.set(from, now);
+        const name = msg.pushName ? ` ${msg.pushName.trim()}` : '';
+        const replyText = global.AWAY.message.replace('{name}', name);
+        await conn.sendMessage(from, { text: replyText });
+        return;
+      }
+    }
+
+    // ===== COMMANDS =====
+    if (!text.startsWith('.')) return;
+
+    const args = text.split(/\s+/).slice(1);
+    const command = text.slice(1).split(/\s+/)[0].toLowerCase();
+
+    const reply = (t) => sms(conn, from, t, msg).catch(() => {});
+    const matched = commands.find(
+      c => c.pattern === command || c.alias?.includes(command)
+    );
+
+    if (matched) {
+      await matched.function(conn, msg, msg, {
+        from,
+        body: text,
+        args,
+        command,
+        reply,
+        isGroup
+      });
     }
   });
 
-  // ===== ANTI DELETE / EDIT (DM ONLY) =====
+  // ===== MESSAGE UPDATE (ANTI) =====
   conn.ev.on('messages.update', async (updates) => {
     for (const u of updates) {
       const id = u.key?.id;
       const from = u.key?.remoteJid;
       if (!id || !from || from.endsWith('@g.us')) continue;
 
+      const tag = `${id}:${u.update?.message === null ? 'del' : 'edit'}`;
+      if (processedUpdates.has(tag)) continue;
+      processedUpdates.add(tag);
+      setTimeout(() => processedUpdates.delete(tag), 120_000);
+
       // ANTI DELETE
-      if (
-        global.ANTI.antidelete.enabled &&
-        u.update?.message === null &&
-        recentMessages.has(id)
-      ) {
+      if (global.ANTI.antidelete.enabled && u.update?.message === null) {
         const cached = recentMessages.get(id);
-        await conn.sendMessage(from, {
-          text: `🗑️ Deleted message:\n${cached.content || '(non-text)'}`
-        });
-        recentMessages.delete(id);
+        if (cached) {
+          await conn.sendMessage(from, {
+            text: `🗑️ Deleted message:\n${cached.content || '(non-text)'}`
+          });
+        }
       }
 
       // ANTI EDIT
-      if (
-        global.ANTI.antiedit.enabled &&
-        u.update?.message
-      ) {
+      if (global.ANTI.antiedit.enabled && u.update?.message) {
         const cached = recentMessages.get(id);
         if (!cached) continue;
 
