@@ -17,14 +17,14 @@ const { commands } = require('./command');
 global.startTime = Date.now();
 
 // ===== OWNER ACTIVITY TRACKING =====
-const OWNER_IDLE_MS = 20 * 60 * 1000; // 10 minutes = offline
+const OWNER_IDLE_MS = 10 * 60 * 1000; // 10 minutes = offline
 let lastOwnerActivity = Date.now();
 
 // ===== AWAY COOLDOWN =====
-const lastAwayReply = new Map();
-const AWAY_COOLDOWN_MS = 50 * 60 * 1000; // 60 min
+const AWAY_COOLDOWN_MS = 5 * 60 * 1000;
+const lastAwayReply = new Map(); // chatJid -> timestamp
 
-// ===== DEDUPE (MD REQUIRED) =====
+// ===== MESSAGE DEDUPE =====
 const processedMessages = new Set();
 
 // ===== LOAD PLUGINS =====
@@ -35,7 +35,9 @@ require('./plugins/away');
 
 // ===== SESSION =====
 const sessionPath = './temp/auth';
-if (!fs.existsSync(sessionPath)) fs.mkdirSync(sessionPath, { recursive: true });
+if (!fs.existsSync(sessionPath)) {
+  fs.mkdirSync(sessionPath, { recursive: true });
+}
 
 try {
   const decoded = Buffer.from(config.SESSION_ID, 'base64').toString('utf-8');
@@ -108,12 +110,12 @@ async function connectToWA() {
 
     const text = body.trim();
 
-    // ===== OWNER ACTIVITY = ONLINE SIGNAL =====
+    // ===== OWNER ACTIVITY (ONLINE SIGNAL) =====
     if (isFromBot) {
       lastOwnerActivity = Date.now();
     }
 
-    // ===== AUTO-AWAY DECISION =====
+    // ===== AUTO-AWAY LOGIC =====
     const ownerOffline =
       Date.now() - lastOwnerActivity > OWNER_IDLE_MS;
 
@@ -133,7 +135,15 @@ async function connectToWA() {
 
       if (allowed && now - last > AWAY_COOLDOWN_MS) {
         lastAwayReply.set(from, now);
-        await conn.sendMessage(from, { text: global.AWAY.message });
+
+        // ✅ SAFE NAME RESOLUTION (pushName ONLY)
+        const name = msg.pushName ? msg.pushName.trim() : '';
+        const finalText = global.AWAY.message.replace(
+          '{name}',
+          name ? ` ${name}` : ''
+        );
+
+        await conn.sendMessage(from, { text: finalText });
         return; // ⛔ stop like WhatsApp Business
       }
     }
