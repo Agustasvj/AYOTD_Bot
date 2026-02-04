@@ -1,6 +1,6 @@
 const { cmd } = require('../command');
 
-// In-memory global settings (default: disabled)
+// ===== GLOBAL STATE =====
 if (!global.ANTI) {
   global.ANTI = {
     antidelete: { enabled: false, scope: 'both' }, // dm | group | both
@@ -8,27 +8,36 @@ if (!global.ANTI) {
   };
 }
 
-function setScope(value) {
+function parseScope(value) {
   const v = String(value || '').toLowerCase();
-  return v === 'dm' || v === 'group' ? v : 'both';
+  return ['dm', 'group', 'both'].includes(v) ? v : 'both';
 }
 
+// ===== MENU =====
 cmd({
   pattern: 'anti',
-  desc: 'Anti-delete/edit menu and status',
+  desc: 'Anti-delete/edit status & menu',
   category: 'main',
   filename: __filename
-}, async (conn, mek, m, { from, reply }) => {
+}, async (conn, mek, m, { reply }) => {
   const d = global.ANTI.antidelete;
   const e = global.ANTI.antiedit;
-  const msg = `Anti Controls\n\nAnti-delete: ${d.enabled ? 'ON' : 'OFF'} (scope: ${d.scope})\nAnti-edit: ${e.enabled ? 'ON' : 'OFF'} (scope: ${e.scope})\n\nCommands:\n.antidelete on|off [dm|group|both]\n.antiedit on|off [dm|group|both]`;
-  await reply(msg);
+
+  await reply(
+    `🛡️ Anti Controls\n\n` +
+    `Anti-delete: ${d.enabled ? 'ON' : 'OFF'} (scope: ${d.scope})\n` +
+    `Anti-edit: ${e.enabled ? 'ON' : 'OFF'} (scope: ${e.scope})\n\n` +
+    `Commands:\n` +
+    `.antidelete on|off [dm|group|both]\n` +
+    `.antiedit on|off [dm|group|both]`
+  );
 });
 
+// ===== ANTI DELETE =====
 cmd({
   pattern: 'antidelete',
   alias: ['antid'],
-  desc: 'Toggle anti-delete and scope',
+  desc: 'Toggle anti-delete',
   category: 'main',
   filename: __filename
 }, async (conn, mek, m, { args, reply }) => {
@@ -36,16 +45,19 @@ cmd({
   if (!['on', 'off'].includes(state)) {
     return reply('Usage: .antidelete on|off [dm|group|both]');
   }
-  const scope = setScope(args[1] || 'both');
+
+  const scope = parseScope(args[1] || 'both');
   global.ANTI.antidelete.enabled = state === 'on';
   global.ANTI.antidelete.scope = scope;
-  await reply(`Anti-delete ${state.toUpperCase()} (scope: ${scope})`);
+
+  await reply(`✅ Anti-delete ${state.toUpperCase()} (scope: ${scope})`);
 });
 
+// ===== ANTI EDIT =====
 cmd({
   pattern: 'antiedit',
   alias: ['antie'],
-  desc: 'Toggle anti-edit and scope',
+  desc: 'Toggle anti-edit',
   category: 'main',
   filename: __filename
 }, async (conn, mek, m, { args, reply }) => {
@@ -53,10 +65,10 @@ cmd({
   if (!['on', 'off'].includes(state)) {
     return reply('Usage: .antiedit on|off [dm|group|both]');
   }
-  const scope = setScope(args[1] || 'both');
+
+  const scope = parseScope(args[1] || 'both');
   global.ANTI.antiedit.enabled = state === 'on';
   global.ANTI.antiedit.scope = scope;
-  await reply(`Anti-edit ${state.toUpperCase()} (scope: ${scope})`);
+
+  await reply(`✅ Anti-edit ${state.toUpperCase()} (scope: ${scope})`);
 });
-
-
