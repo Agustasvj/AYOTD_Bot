@@ -16,22 +16,24 @@ const { commands } = require('./command');
 
 global.startTime = Date.now();
 
-// ===== DEDUPE =====
+// ===== DEDUPE (MANDATORY FOR MD) =====
 const processedMessages = new Set();
 
-// ===== GREETING COOLDOWN =====
-const lastGreeting = new Map();
-const GREETING_COOLDOWN_MS = 60 * 1000;
+// ===== AWAY COOLDOWN =====
+const lastAwayReply = new Map(); // chatJid -> timestamp
+const AWAY_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes
 
 // ===== LOAD PLUGINS =====
 require('./plugins/vv');
 require('./plugins/alive');
 require('./plugins/anti');
-require('./plugins/greeting');
+require('./plugins/away'); // ✅ replaces greeting
 
 // ===== SESSION =====
 const sessionPath = './temp/auth';
-if (!fs.existsSync(sessionPath)) fs.mkdirSync(sessionPath, { recursive: true });
+if (!fs.existsSync(sessionPath)) {
+  fs.mkdirSync(sessionPath, { recursive: true });
+}
 
 try {
   const decoded = Buffer.from(config.SESSION_ID, 'base64').toString('utf-8');
@@ -73,7 +75,6 @@ async function connectToWA() {
 
   // ===== MESSAGE HANDLER =====
   conn.ev.on('messages.upsert', async (mek) => {
-    // 🔥 CRITICAL FIX
     if (mek.type !== 'notify') return;
 
     const msg = mek.messages[0];
@@ -85,8 +86,12 @@ async function connectToWA() {
     processedMessages.add(msgId);
     setTimeout(() => processedMessages.delete(msgId), 120_000);
 
+    const from = msg.key.remoteJid;
+    const isGroup = from.endsWith('@g.us');
+    const isFromBot = msg.key.fromMe;
+
     // ===== STATUS VIEW =====
-    if (msg.key.remoteJid === 'status@broadcast') {
+    if (from === 'status@broadcast') {
       try { await conn.readMessages([msg.key]); } catch {}
       return;
     }
@@ -99,42 +104,28 @@ async function connectToWA() {
       msg.message.videoMessage?.caption ||
       '';
 
-    const text = body.toLowerCase().trim();
-    const from = msg.key.remoteJid;
-    const isGroup = from.endsWith('@g.us');
-    const isFromBot = msg.key.fromMe;
+    const text = body.trim();
 
-    // ===== GREETING =====
-    if (global.GREETING?.enabled && !isFromBot && text) {
-      const scope = global.GREETING.scope;
+    // ===== OWNER DM (ALLOW TESTING) =====
+    const isOwnerDM =
+      config.OWNER_NUMBER &&
+      from === `${config.OWNER_NUMBER}@s.whatsapp.net`;
+
+    // ===== AWAY AUTO-REPLY (BUSINESS STYLE) =====
+    if (global.AWAY?.enabled && (!isFromBot || isOwnerDM)) {
+      const scope = global.AWAY.scope;
       const allowed =
         (scope === 'dm' && !isGroup) ||
         (scope === 'group' && isGroup) ||
         scope === 'both';
 
-      const triggers = ['hi', 'hello', 'hey', 'yooh', 'wassup', 'semaje'];
-      const hasGreeting = triggers.some(t => text.includes(t));
-
       const now = Date.now();
-      const last = lastGreeting.get(from) || 0;
+      const last = lastAwayReply.get(from) || 0;
 
-      if (allowed && hasGreeting && now - last > GREETING_COOLDOWN_MS) {
-        const jid = msg.key.participant || msg.key.remoteJid;
-
-        const name =
-          msg.pushName ||
-          conn.contacts?.[jid]?.name ||
-          conn.contacts?.[jid]?.notify ||
-          '';
-
-        lastGreeting.set(from, now);
-
-        const replyText = name
-          ? `¿Cómo estás? ✨ ${name}, I’m offline right now — leave your message and I’ll reply soon 💬`
-          : `¿Cómo estás? ✨ I’m offline right now — leave your message and I’ll reply soon 💬`;
-
-        await conn.sendMessage(from, { text: replyText });
-        return;
+      if (allowed && now - last > AWAY_COOLDOWN_MS) {
+        lastAwayReply.set(from, now);
+        await conn.sendMessage(from, { text: global.AWAY.message });
+        return; // ⛔ STOP HERE (like WhatsApp Business)
       }
     }
 
@@ -142,7 +133,7 @@ async function connectToWA() {
     if (!text.startsWith('.')) return;
 
     const args = text.split(/\s+/).slice(1);
-    const command = text.slice(1).split(/\s+/)[0];
+    const command = text.slice(1).split(/\s+/)[0].toLowerCase();
 
     const reply = async (txt) =>
       sms(conn, from, txt, msg).catch(() => {});
@@ -155,7 +146,7 @@ async function connectToWA() {
     try {
       await matchedCmd.function(conn, msg, msg, {
         from,
-        body,
+        body: text,
         args,
         command,
         reply,
