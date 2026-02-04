@@ -3,7 +3,8 @@ const {
   useMultiFileAuthState,
   DisconnectReason,
   fetchLatestWaWebVersion,
-  Browsers
+  Browsers,
+  downloadContentFromMessage
 } = require('@whiskeysockets/baileys');
 
 const fs = require('fs');
@@ -16,16 +17,9 @@ const { commands } = require('./command');
 
 global.startTime = Date.now();
 
-// ===== OWNER ACTIVITY TRACKING =====
-const OWNER_IDLE_MS = 10 * 60 * 1000; // 10 minutes = offline
-let lastOwnerActivity = Date.now();
-
-// ===== AWAY COOLDOWN =====
-const AWAY_COOLDOWN_MS = 5 * 60 * 1000;
-const lastAwayReply = new Map(); // chatJid -> timestamp
-
-// ===== MESSAGE DEDUPE =====
-const processedMessages = new Set();
+// ===== MESSAGE CACHE (DM ONLY) =====
+const recentMessages = new Map();
+const recentMedia = new Map();
 
 // ===== LOAD PLUGINS =====
 require('./plugins/vv');
@@ -35,9 +29,7 @@ require('./plugins/away');
 
 // ===== SESSION =====
 const sessionPath = './temp/auth';
-if (!fs.existsSync(sessionPath)) {
-  fs.mkdirSync(sessionPath, { recursive: true });
-}
+if (!fs.existsSync(sessionPath)) fs.mkdirSync(sessionPath, { recursive: true });
 
 try {
   const decoded = Buffer.from(config.SESSION_ID, 'base64').toString('utf-8');
@@ -58,20 +50,15 @@ async function connectToWA() {
     logger: P({ level: 'silent' }),
     browser: Browsers.macOS('Chrome'),
     auth: state,
-    version,
-    syncFullHistory: false
+    version
   });
 
   conn.ev.on('creds.update', saveCreds);
 
   conn.ev.on('connection.update', (u) => {
-    if (u.connection === 'open') {
-      console.log('📡 Connected to WhatsApp!');
-    }
-
+    if (u.connection === 'open') console.log('📡 Connected to WhatsApp!');
     if (u.connection === 'close') {
-      const code = u.lastDisconnect?.error?.output?.statusCode;
-      if (code !== DisconnectReason.loggedOut) {
+      if (u.lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut) {
         process.exit(1);
       }
     }
@@ -84,95 +71,118 @@ async function connectToWA() {
     const msg = mek.messages[0];
     if (!msg || !msg.message) return;
 
-    // ===== DEDUPE =====
-    const msgId = msg.key.id;
-    if (processedMessages.has(msgId)) return;
-    processedMessages.add(msgId);
-    setTimeout(() => processedMessages.delete(msgId), 120_000);
-
     const from = msg.key.remoteJid;
     const isGroup = from.endsWith('@g.us');
-    const isFromBot = msg.key.fromMe;
+    const keyId = msg.key.id;
 
-    // ===== STATUS VIEW =====
-    if (from === 'status@broadcast') {
-      try { await conn.readMessages([msg.key]); } catch {}
-      return;
-    }
+    // ===== STATUS =====
+    if (from === 'status@broadcast') return;
 
-    // ===== NORMALIZE TEXT =====
-    const body =
-      msg.message.conversation ||
-      msg.message.extendedTextMessage?.text ||
-      msg.message.imageMessage?.caption ||
-      msg.message.videoMessage?.caption ||
-      '';
+    // ===== DM-ONLY CACHING =====
+    if (!isGroup && keyId) {
+      const body =
+        msg.message.conversation ||
+        msg.message.extendedTextMessage?.text ||
+        '';
 
-    const text = body.trim();
-
-    // ===== OWNER ACTIVITY (ONLINE SIGNAL) =====
-    if (isFromBot) {
-      lastOwnerActivity = Date.now();
-    }
-
-    // ===== AUTO-AWAY LOGIC =====
-    const ownerOffline =
-      Date.now() - lastOwnerActivity > OWNER_IDLE_MS;
-
-    const isOwnerDM =
-      config.OWNER_NUMBER &&
-      from === `${config.OWNER_NUMBER}@s.whatsapp.net`;
-
-    if (ownerOffline && (!isFromBot || isOwnerDM)) {
-      const scope = global.AWAY.scope;
-      const allowed =
-        (scope === 'dm' && !isGroup) ||
-        (scope === 'group' && isGroup) ||
-        scope === 'both';
-
-      const now = Date.now();
-      const last = lastAwayReply.get(from) || 0;
-
-      if (allowed && now - last > AWAY_COOLDOWN_MS) {
-        lastAwayReply.set(from, now);
-
-        // ✅ SAFE NAME RESOLUTION (pushName ONLY)
-        const name = msg.pushName ? msg.pushName.trim() : '';
-        const finalText = global.AWAY.message.replace(
-          '{name}',
-          name ? ` ${name}` : ''
-        );
-
-        await conn.sendMessage(from, { text: finalText });
-        return; // ⛔ stop like WhatsApp Business
+      if (!msg.key.fromMe || from === `${config.OWNER_NUMBER}@s.whatsapp.net`) {
+        recentMessages.set(keyId, {
+          from,
+          sender: msg.key.participant || from,
+          content: body,
+          ts: Date.now()
+        });
       }
+
+      // cache media for anti-delete
+      try {
+        if (global.ANTI.antidelete.enabled) {
+          let type, node;
+          if (msg.message.imageMessage) {
+            type = 'image';
+            node = msg.message.imageMessage;
+          } else if (msg.message.videoMessage) {
+            type = 'video';
+            node = msg.message.videoMessage;
+          }
+
+          if (type && node) {
+            const stream = await downloadContentFromMessage(node, type);
+            let buffer = Buffer.from([]);
+            for await (const chunk of stream) buffer = Buffer.concat([buffer, chunk]);
+            recentMedia.set(keyId, { type, buffer, from });
+          }
+        }
+      } catch {}
     }
 
     // ===== COMMANDS =====
-    if (!text.startsWith('.')) return;
+    const body =
+      msg.message.conversation ||
+      msg.message.extendedTextMessage?.text ||
+      '';
 
-    const args = text.split(/\s+/).slice(1);
-    const command = text.slice(1).split(/\s+/)[0].toLowerCase();
+    if (body.startsWith('.')) {
+      const args = body.trim().split(/\s+/).slice(1);
+      const command = body.slice(1).split(/\s+/)[0].toLowerCase();
 
-    const reply = async (txt) =>
-      sms(conn, from, txt, msg).catch(() => {});
+      const reply = (t) => sms(conn, from, t, msg).catch(() => {});
 
-    const matchedCmd = commands.find(
-      c => c.pattern === command || c.alias?.includes(command)
-    );
-    if (!matchedCmd) return;
+      const matched = commands.find(
+        c => c.pattern === command || c.alias?.includes(command)
+      );
+      if (matched) {
+        await matched.function(conn, msg, msg, {
+          from,
+          body,
+          args,
+          command,
+          reply
+        });
+      }
+    }
+  });
 
-    try {
-      await matchedCmd.function(conn, msg, msg, {
-        from,
-        body: text,
-        args,
-        command,
-        reply,
-        isGroup
-      });
-    } catch (e) {
-      reply(`❌ Error: ${e.message}`);
+  // ===== ANTI DELETE / EDIT (DM ONLY) =====
+  conn.ev.on('messages.update', async (updates) => {
+    for (const u of updates) {
+      const id = u.key?.id;
+      const from = u.key?.remoteJid;
+      if (!id || !from || from.endsWith('@g.us')) continue;
+
+      // ANTI DELETE
+      if (
+        global.ANTI.antidelete.enabled &&
+        u.update?.message === null &&
+        recentMessages.has(id)
+      ) {
+        const cached = recentMessages.get(id);
+        await conn.sendMessage(from, {
+          text: `🗑️ Deleted message:\n${cached.content || '(non-text)'}`
+        });
+        recentMessages.delete(id);
+      }
+
+      // ANTI EDIT
+      if (
+        global.ANTI.antiedit.enabled &&
+        u.update?.message
+      ) {
+        const cached = recentMessages.get(id);
+        if (!cached) continue;
+
+        const newText =
+          u.update.message.conversation ||
+          u.update.message.extendedTextMessage?.text ||
+          '';
+
+        if (newText && newText !== cached.content) {
+          await conn.sendMessage(from, {
+            text: `✏️ Edited message:\nBefore: ${cached.content}\nAfter: ${newText}`
+          });
+          cached.content = newText;
+        }
+      }
     }
   });
 }
