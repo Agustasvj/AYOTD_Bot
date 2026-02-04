@@ -37,7 +37,6 @@ cmd({
   if (!['on', 'off'].includes(state)) {
     return reply('Usage: .antidelete on|off');
   }
-
   global.ANTI.antidelete.enabled = state === 'on';
   await reply(`✅ Anti-delete ${state.toUpperCase()} (DM only)`);
 });
@@ -54,7 +53,6 @@ cmd({
   if (!['on', 'off'].includes(state)) {
     return reply('Usage: .antiedit on|off');
   }
-
   global.ANTI.antiedit.enabled = state === 'on';
   await reply(`✅ Anti-edit ${state.toUpperCase()} (DM only)`);
 });
