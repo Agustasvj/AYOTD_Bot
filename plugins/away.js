@@ -1,24 +1,25 @@
 const { cmd } = require('../command');
 
+// Global Away config (auto-managed)
 if (!global.AWAY) {
   global.AWAY = {
     scope: 'both', // dm | group | both
-    message: `Hey 👋
+    message: `Hey 👋{name}
 I’m offline right now — leave your message y te respondo pronto 😊`
   };
 }
 
 function parseScope(v) {
-  return ['dm', 'group', 'both'].includes(v) ? v : 'both';
+  const s = String(v || '').toLowerCase();
+  return ['dm', 'group', 'both'].includes(s) ? s : 'both';
 }
 
 cmd({
   pattern: 'away',
-  desc: 'Show away mode status (auto-managed)',
+  desc: 'Show / configure auto-away mode',
   category: 'main',
   filename: __filename
 }, async (conn, mek, m, { args, reply }) => {
-
   if (args[0] === 'scope') {
     global.AWAY.scope = parseScope(args[1]);
     return reply(`✅ Away scope set to: ${global.AWAY.scope}`);
@@ -26,8 +27,8 @@ cmd({
 
   reply(
     `Away Mode 🧠📴 (AUTO)\n\n` +
-    `• Enabled: automatically\n` +
+    `• Enabled: automatically (based on inactivity)\n` +
     `• Scope: ${global.AWAY.scope}\n\n` +
-    `Commands:\n.away scope dm|group|both`
+    `Command:\n.away scope dm|group|both`
   );
 });
