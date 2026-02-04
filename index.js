@@ -16,24 +16,26 @@ const { commands } = require('./command');
 
 global.startTime = Date.now();
 
-// ===== DEDUPE (MANDATORY FOR MD) =====
-const processedMessages = new Set();
+// ===== OWNER ACTIVITY TRACKING =====
+const OWNER_IDLE_MS = 20 * 60 * 1000; // 10 minutes = offline
+let lastOwnerActivity = Date.now();
 
 // ===== AWAY COOLDOWN =====
-const lastAwayReply = new Map(); // chatJid -> timestamp
-const AWAY_COOLDOWN_MS = 60 * 60 * 1000; // 60 minutes
+const lastAwayReply = new Map();
+const AWAY_COOLDOWN_MS = 50 * 60 * 1000; // 60 min
+
+// ===== DEDUPE (MD REQUIRED) =====
+const processedMessages = new Set();
 
 // ===== LOAD PLUGINS =====
 require('./plugins/vv');
 require('./plugins/alive');
 require('./plugins/anti');
-require('./plugins/away'); // ✅ replaces greeting
+require('./plugins/away');
 
 // ===== SESSION =====
 const sessionPath = './temp/auth';
-if (!fs.existsSync(sessionPath)) {
-  fs.mkdirSync(sessionPath, { recursive: true });
-}
+if (!fs.existsSync(sessionPath)) fs.mkdirSync(sessionPath, { recursive: true });
 
 try {
   const decoded = Buffer.from(config.SESSION_ID, 'base64').toString('utf-8');
@@ -106,13 +108,20 @@ async function connectToWA() {
 
     const text = body.trim();
 
-    // ===== OWNER DM (ALLOW TESTING) =====
+    // ===== OWNER ACTIVITY = ONLINE SIGNAL =====
+    if (isFromBot) {
+      lastOwnerActivity = Date.now();
+    }
+
+    // ===== AUTO-AWAY DECISION =====
+    const ownerOffline =
+      Date.now() - lastOwnerActivity > OWNER_IDLE_MS;
+
     const isOwnerDM =
       config.OWNER_NUMBER &&
       from === `${config.OWNER_NUMBER}@s.whatsapp.net`;
 
-    // ===== AWAY AUTO-REPLY (BUSINESS STYLE) =====
-    if (global.AWAY?.enabled && (!isFromBot || isOwnerDM)) {
+    if (ownerOffline && (!isFromBot || isOwnerDM)) {
       const scope = global.AWAY.scope;
       const allowed =
         (scope === 'dm' && !isGroup) ||
@@ -125,7 +134,7 @@ async function connectToWA() {
       if (allowed && now - last > AWAY_COOLDOWN_MS) {
         lastAwayReply.set(from, now);
         await conn.sendMessage(from, { text: global.AWAY.message });
-        return; // ⛔ STOP HERE (like WhatsApp Business)
+        return; // ⛔ stop like WhatsApp Business
       }
     }
 
