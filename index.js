@@ -6,7 +6,7 @@ const {
   Browsers,
   downloadContentFromMessage
 } = require('@whiskeysockets/baileys');
-const fs = require('fs').promises; // Native promises version
+const fs = require('fs').promises;
 const http = require('http');
 const P = require('pino');
 const { sms } = require('./lib/msg');
@@ -15,13 +15,13 @@ const { commands } = require('./command');
 
 global.startTime = Date.now();
 
-// ===== LOAD PLUGINS (Shared across sessions) =====
+// Load plugins
 require('./plugins/vv');
 require('./plugins/alive');
 require('./plugins/anti');
 require('./plugins/away');
 
-// ===== PARSE ENV for Multi-Session =====
+// Parse ENV for Multi-Session
 const sessionIds = process.env.SESSION_IDS ? process.env.SESSION_IDS.split(',').map(s => s.trim()) : [];
 const ownerNumbers = process.env.OWNER_NUMBERS ? process.env.OWNER_NUMBERS.split(',').map(n => n.trim()) : [];
 
@@ -29,23 +29,19 @@ if (sessionIds.length !== ownerNumbers.length || sessionIds.length === 0) {
   throw new Error('SESSION_IDS and OWNER_NUMBERS must be provided and match in length.');
 }
 
-// ===== SESSIONS ARRAY =====
 const sessions = [];
 
-// ===== CONNECT FUNCTION (Per Session) =====
 async function connectSession(index) {
   const sessionId = sessionIds[index];
   const ownerNumber = ownerNumbers[index];
   const sessionPath = `./temp/auth/session_${index}`;
 
-  // Ensure session directory exists
   try {
     await fs.mkdir(sessionPath, { recursive: true });
   } catch (err) {
     if (err.code !== 'EEXIST') throw err;
   }
 
-  // Decode and write creds.json
   const decoded = Buffer.from(sessionId, 'base64').toString('utf-8');
   await fs.writeFile(
     `${sessionPath}/creds.json`,
@@ -76,9 +72,8 @@ async function connectSession(index) {
     }
   });
 
-  // ===== PER-SESSION STATE =====
   const sessionState = {
-    OWNER_IDLE_MS: 30 * 1000,
+    OWNER_IDLE_MS: 10 * 60 * 1000,
     lastOwnerActivity: Date.now(),
     AWAY_COOLDOWN_MS: 60 * 60 * 1000,
     lastAwayReply: new Map(),
@@ -92,7 +87,6 @@ async function connectSession(index) {
     }
   };
 
-  // ===== MESSAGE UPSERT (Per Session) =====
   conn.ev.on('messages.upsert', async (mek) => {
     if (mek.type !== 'notify') return;
     const msg = mek.messages[0];
@@ -105,16 +99,13 @@ async function connectSession(index) {
     const isGroup = from.endsWith('@g.us');
     const isFromBot = msg.key.fromMe;
 
-    // ===== STATUS VIEW =====
     if (from === 'status@broadcast') {
       try { await conn.readMessages([msg.key]); } catch {}
       return;
     }
 
-    // ===== OWNER ACTIVITY =====
     if (isFromBot) sessionState.lastOwnerActivity = Date.now();
 
-    // ===== NORMAL TEXT =====
     const body =
       msg.message.conversation ||
       msg.message.extendedTextMessage?.text ||
@@ -123,7 +114,6 @@ async function connectSession(index) {
       '';
     const text = body.trim();
 
-    // ===== DM-ONLY CACHING =====
     if (!isGroup) {
       sessionState.recentMessages.set(msgId, {
         from,
@@ -142,7 +132,6 @@ async function connectSession(index) {
       }
     }
 
-    // ===== AUTO-AWAY (DM ONLY) =====
     const ownerOffline = Date.now() - sessionState.lastOwnerActivity > sessionState.OWNER_IDLE_MS;
     if (ownerOffline && !isGroup && !isFromBot) {
       const now = Date.now();
@@ -156,7 +145,6 @@ async function connectSession(index) {
       }
     }
 
-    // ===== COMMANDS =====
     if (!text.startsWith('.')) return;
     const args = text.split(/\s+/).slice(1);
     const command = text.slice(1).split(/\s+/)[0].toLowerCase();
@@ -172,45 +160,63 @@ async function connectSession(index) {
         command,
         reply,
         isGroup,
-        sessionState   // passed to plugins like anti, away, etc.
+        sessionState
       });
     }
   });
 
-  // ===== MESSAGE UPDATE (ANTI-DELETE / ANTI-EDIT) =====
+  // Improved anti-delete + anti-edit with debug
   conn.ev.on('messages.update', async (updates) => {
     for (const u of updates) {
       const id = u.key?.id;
       const from = u.key?.remoteJid;
       if (!id || !from || from.endsWith('@g.us')) continue;
+
       const tag = `${id}:${u.update?.message === null ? 'del' : 'edit'}`;
       if (sessionState.processedUpdates.has(tag)) continue;
       sessionState.processedUpdates.add(tag);
       setTimeout(() => sessionState.processedUpdates.delete(tag), 120_000);
 
-      // ANTI DELETE
+      // Debug log every update (check Render logs after testing edit)
+      console.log(`[ANTI DEBUG] Update for msg ${id} from ${from}:`, JSON.stringify(u.update, null, 2));
+
+      // Anti-delete
       if (sessionState.ANTI.antidelete.enabled && u.update?.message === null) {
         const cached = sessionState.recentMessages.get(id);
         if (cached) {
           await conn.sendMessage(from, {
-            text: `🗑️ Deleted message:\n${cached.content || '(non-text)'}`
+            text: `🗑️ Deleted message:\n${cached.content || '(non-text/media)'}`
           });
+        } else {
+          console.log(`[ANTI-DELETE] No cache found for ${id}`);
         }
       }
 
-      // ANTI EDIT
+      // Anti-edit - more robust text extraction
       if (sessionState.ANTI.antiedit.enabled && u.update?.message) {
         const cached = sessionState.recentMessages.get(id);
-        if (!cached) continue;
-        const newText =
-          u.update.message.conversation ||
-          u.update.message.extendedTextMessage?.text ||
-          '';
-        if (newText && newText !== cached.content) {
+        if (!cached) {
+          console.log(`[ANTI-EDIT] No original cache for ${id}`);
+          continue;
+        }
+
+        let newText = '';
+        const newMsg = u.update.message;
+        if (newMsg.conversation) newText = newMsg.conversation;
+        else if (newMsg.extendedTextMessage?.text) newText = newMsg.extendedTextMessage.text;
+        else if (newMsg.imageMessage?.caption) newText = newMsg.imageMessage.caption;
+        else if (newMsg.videoMessage?.caption) newText = newMsg.videoMessage.caption;
+
+        newText = newText.trim();
+        const oldText = (cached.content || '').trim();
+
+        if (newText && newText !== oldText) {
           await conn.sendMessage(from, {
-            text: `✏️ Edited message:\nBefore: ${cached.content}\nAfter: ${newText}`
+            text: `✏️ Edited message:\nBefore: ${oldText || '(empty)'}\nAfter: ${newText || '(empty)'}`
           });
           cached.content = newText;
+        } else {
+          console.log(`[ANTI-EDIT] No meaningful change detected for ${id}`);
         }
       }
     }
@@ -220,7 +226,6 @@ async function connectSession(index) {
   return conn;
 }
 
-// ===== START ALL SESSIONS =====
 async function startAllSessions() {
   const connectionPromises = sessionIds.map((_, index) => connectSession(index));
   await Promise.all(connectionPromises);
@@ -229,7 +234,6 @@ async function startAllSessions() {
 
 setTimeout(startAllSessions, 4000);
 
-// ===== HEALTH SERVER =====
 http.createServer((_, res) => {
   res.writeHead(200);
   res.end('Sierra MD running');
