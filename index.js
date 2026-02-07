@@ -15,7 +15,7 @@ const { commands } = require('./command');
 
 global.startTime = Date.now();
 
-// Load plugins
+// Load plugins (shared across sessions)
 require('./plugins/vv');
 require('./plugins/alive');
 require('./plugins/anti');
@@ -55,7 +55,10 @@ async function connectSession(index) {
     logger: P({ level: 'silent' }),
     browser: Browsers.macOS('Chrome'),
     auth: state,
-    version
+    version,
+    syncFullHistory: true,
+    keepAliveIntervalMs: 30000,
+    defaultQueryTimeoutMs: 60000
   });
 
   conn.ev.on('creds.update', saveCreds);
@@ -72,6 +75,7 @@ async function connectSession(index) {
     }
   });
 
+  // Per-session state
   const sessionState = {
     OWNER_IDLE_MS: 10 * 60 * 1000,
     lastOwnerActivity: Date.now(),
@@ -95,15 +99,18 @@ async function connectSession(index) {
     if (sessionState.processedMessages.has(msgId)) return;
     sessionState.processedMessages.add(msgId);
     setTimeout(() => sessionState.processedMessages.delete(msgId), 120_000);
+
     const from = msg.key.remoteJid;
     const isGroup = from.endsWith('@g.us');
     const isFromBot = msg.key.fromMe;
 
+    // Status viewing
     if (from === 'status@broadcast') {
       try { await conn.readMessages([msg.key]); } catch {}
       return;
     }
 
+    // Update owner activity for away detection
     if (isFromBot) sessionState.lastOwnerActivity = Date.now();
 
     const body =
@@ -114,24 +121,28 @@ async function connectSession(index) {
       '';
     const text = body.trim();
 
+    // Cache messages in DMs (both directions to improve anti reliability)
     if (!isGroup) {
       sessionState.recentMessages.set(msgId, {
         from,
         content: text,
         ts: Date.now()
       });
-      if (msg.message.imageMessage || msg.message.videoMessage) {
+
+      // Cache media only if anti-delete is enabled
+      if (sessionState.ANTI.antidelete.enabled && (msg.message.imageMessage || msg.message.videoMessage)) {
         const type = msg.message.imageMessage ? 'image' : 'video';
         const node = msg.message.imageMessage || msg.message.videoMessage;
         try {
           const stream = await downloadContentFromMessage(node, type);
           let buffer = Buffer.from([]);
           for await (const c of stream) buffer = Buffer.concat([buffer, c]);
-          sessionState.recentMedia.set(msgId, { type, buffer });
+          sessionState.recentMedia.set(msgId, { type, buffer, caption: node.caption || '' });
         } catch {}
       }
     }
 
+    // AUTO-AWAY logic (unchanged)
     const ownerOffline = Date.now() - sessionState.lastOwnerActivity > sessionState.OWNER_IDLE_MS;
     if (ownerOffline && !isGroup && !isFromBot) {
       const now = Date.now();
@@ -145,6 +156,7 @@ async function connectSession(index) {
       }
     }
 
+    // Commands
     if (!text.startsWith('.')) return;
     const args = text.split(/\s+/).slice(1);
     const command = text.slice(1).split(/\s+/)[0].toLowerCase();
@@ -165,7 +177,7 @@ async function connectSession(index) {
     }
   });
 
-  // Improved anti-delete + anti-edit with debug
+  // Anti-delete & anti-edit with improved detection
   conn.ev.on('messages.update', async (updates) => {
     for (const u of updates) {
       const id = u.key?.id;
@@ -177,46 +189,58 @@ async function connectSession(index) {
       sessionState.processedUpdates.add(tag);
       setTimeout(() => sessionState.processedUpdates.delete(tag), 120_000);
 
-      // Debug log every update (check Render logs after testing edit)
-      console.log(`[ANTI DEBUG] Update for msg ${id} from ${from}:`, JSON.stringify(u.update, null, 2));
+      if (process.env.DEBUG_ANTI === 'true') {
+        console.log(`[ANTI DEBUG] ${tag} from ${from}:`, JSON.stringify(u, null, 2));
+      }
+
+      const cached = sessionState.recentMessages.get(id);
+      const cachedMedia = sessionState.recentMedia.get(id);
+      if (!cached && !cachedMedia) continue;
 
       // Anti-delete
       if (sessionState.ANTI.antidelete.enabled && u.update?.message === null) {
-        const cached = sessionState.recentMessages.get(id);
-        if (cached) {
+        if (cachedMedia) {
           await conn.sendMessage(from, {
-            text: `🗑️ Deleted message:\n${cached.content || '(non-text/media)'}`
+            [cachedMedia.type]: cachedMedia.buffer,
+            caption: `🗑️ Recovered deleted ${cachedMedia.type}${cachedMedia.caption ? `\n${cachedMedia.caption}` : ''}`
+          }).catch(() => {});
+          sessionState.recentMedia.delete(id);
+        } else if (cached) {
+          await conn.sendMessage(from, {
+            text: `🗑️ Deleted message:\n${cached.content || '(non-text)'}`
           });
-        } else {
-          console.log(`[ANTI-DELETE] No cache found for ${id}`);
         }
+        sessionState.recentMessages.delete(id);
       }
 
-      // Anti-edit - more robust text extraction
+      // Anti-edit - robust nested check
       if (sessionState.ANTI.antiedit.enabled && u.update?.message) {
-        const cached = sessionState.recentMessages.get(id);
-        if (!cached) {
-          console.log(`[ANTI-EDIT] No original cache for ${id}`);
-          continue;
-        }
+        if (!cached) continue;
+
+        const containers = [
+          u.update.message,
+          u.update.message?.message,
+          u.update.message?.editedMessage?.message,
+          u.update.message?.editedMessage,
+          u.update.message?.conversation ? { conversation: u.update.message.conversation } : null
+        ].filter(Boolean);
 
         let newText = '';
-        const newMsg = u.update.message;
-        if (newMsg.conversation) newText = newMsg.conversation;
-        else if (newMsg.extendedTextMessage?.text) newText = newMsg.extendedTextMessage.text;
-        else if (newMsg.imageMessage?.caption) newText = newMsg.imageMessage.caption;
-        else if (newMsg.videoMessage?.caption) newText = newMsg.videoMessage.caption;
-
+        for (const c of containers) {
+          if (c.conversation) newText = c.conversation;
+          else if (c.extendedTextMessage?.text) newText = c.extendedTextMessage.text;
+          else if (c.imageMessage?.caption) newText = c.imageMessage.caption;
+          else if (c.videoMessage?.caption) newText = c.videoMessage.caption;
+          if (newText) break;
+        }
         newText = newText.trim();
-        const oldText = (cached.content || '').trim();
 
+        const oldText = (cached.content || '').trim();
         if (newText && newText !== oldText) {
           await conn.sendMessage(from, {
-            text: `✏️ Edited message:\nBefore: ${oldText || '(empty)'}\nAfter: ${newText || '(empty)'}`
+            text: `✏️ Edited message:\nBefore: ${oldText || '(empty)'}\nAfter: ${newText}`
           });
           cached.content = newText;
-        } else {
-          console.log(`[ANTI-EDIT] No meaningful change detected for ${id}`);
         }
       }
     }
