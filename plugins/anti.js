@@ -1,12 +1,7 @@
+// plugins/anti.js
 const { cmd } = require('../command');
 
-// ===== GLOBAL STATE (DM ONLY) =====
-if (!global.ANTI) {
-  global.ANTI = {
-    antidelete: { enabled: false },
-    antiedit: { enabled: false }
-  };
-}
+// Note: No global.ANTI here; we use sessionState.ANTI passed in command execution
 
 // ===== MENU =====
 cmd({
@@ -14,11 +9,11 @@ cmd({
   desc: 'Anti-delete/edit status (DM only)',
   category: 'main',
   filename: __filename
-}, async (conn, mek, m, { reply }) => {
+}, async (conn, mek, m, { reply, sessionState }) => {
   await reply(
     `🛡️ Anti Controls (DM ONLY)\n\n` +
-    `Anti-delete: ${global.ANTI.antidelete.enabled ? 'ON' : 'OFF'}\n` +
-    `Anti-edit: ${global.ANTI.antiedit.enabled ? 'ON' : 'OFF'}\n\n` +
+    `Anti-delete: ${sessionState.ANTI.antidelete.enabled ? 'ON' : 'OFF'}\n` +
+    `Anti-edit: ${sessionState.ANTI.antiedit.enabled ? 'ON' : 'OFF'}\n\n` +
     `Commands:\n` +
     `.antidelete on|off\n` +
     `.antiedit on|off`
@@ -32,12 +27,12 @@ cmd({
   desc: 'Toggle anti-delete (DM only)',
   category: 'main',
   filename: __filename
-}, async (conn, mek, m, { args, reply }) => {
+}, async (conn, mek, m, { args, reply, sessionState }) => {
   const state = (args[0] || '').toLowerCase();
   if (!['on', 'off'].includes(state)) {
     return reply('Usage: .antidelete on|off');
   }
-  global.ANTI.antidelete.enabled = state === 'on';
+  sessionState.ANTI.antidelete.enabled = state === 'on';
   await reply(`✅ Anti-delete ${state.toUpperCase()} (DM only)`);
 });
 
@@ -48,11 +43,11 @@ cmd({
   desc: 'Toggle anti-edit (DM only)',
   category: 'main',
   filename: __filename
-}, async (conn, mek, m, { args, reply }) => {
+}, async (conn, mek, m, { args, reply, sessionState }) => {
   const state = (args[0] || '').toLowerCase();
   if (!['on', 'off'].includes(state)) {
     return reply('Usage: .antiedit on|off');
   }
-  global.ANTI.antiedit.enabled = state === 'on';
+  sessionState.ANTI.antiedit.enabled = state === 'on';
   await reply(`✅ Anti-edit ${state.toUpperCase()} (DM only)`);
 });
