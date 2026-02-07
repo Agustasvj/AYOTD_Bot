@@ -1,38 +1,55 @@
-// plugins/vv.js
-// Your original vv.js had decryption logic, but per your initial request: "The vv plugin does NOT decrypt or resend view-once media. It only sends a warning / notification message"
-// I've updated it to match that—removed decryption and resend. If you meant to keep it, revert, but note potential issues with Baileys.
-
-const { cmd, commands } = require('../command');
+const { cmd } = require('../command');
 
 cmd({
   pattern: 'vv',
-  desc: 'Notify about view-once media (no decryption)',
+  desc: 'Check if replied message is view-once (no decryption, just warning)',
   category: 'media',
   filename: __filename
-},
-async (conn, mek, m, { from, quoted, reply }) => {
+}, async (conn, mek, m, { from, quoted, reply }) => {
   try {
     if (!quoted) {
-      return await reply('Please reply to a view-once photo or video.');
+      return await reply('Reply to a view-once message with .vv to check it.');
     }
-    
-    // Check for view-once media in the quoted message
+
+    // Debug: log the full quoted message structure (check Render logs)
+    console.log('[VV DEBUG] Quoted message structure:', JSON.stringify(quoted.message, null, 2));
+
     let isViewOnce = false;
-    if (quoted.message.extendedTextMessage && quoted.message.extendedTextMessage.contextInfo && quoted.message.extendedTextMessage.contextInfo.quotedMessage) {
-      const quotedMsg = quoted.message.extendedTextMessage.contextInfo.quotedMessage;
-      if ((quotedMsg.imageMessage && quotedMsg.imageMessage.viewOnce) || (quotedMsg.videoMessage && quotedMsg.videoMessage.viewOnce)) {
+    let mediaType = null;
+
+    // Direct media in quoted message
+    if (quoted.message?.imageMessage?.viewOnce) {
+      isViewOnce = true;
+      mediaType = 'photo';
+    } else if (quoted.message?.videoMessage?.viewOnce) {
+      isViewOnce = true;
+      mediaType = 'video';
+    }
+
+    // Nested in contextInfo (common case when replying to VV)
+    const contextQuoted = quoted.message?.extendedTextMessage?.contextInfo?.quotedMessage;
+    if (contextQuoted) {
+      if (contextQuoted.imageMessage?.viewOnce) {
         isViewOnce = true;
+        mediaType = 'photo';
+      } else if (contextQuoted.videoMessage?.viewOnce) {
+        isViewOnce = true;
+        mediaType = 'video';
       }
     }
-    
+
     if (!isViewOnce) {
-      return await reply('This doesn’t seem to be a view-once photo or video.');
+      return await reply('The replied message is not detected as a view-once message.');
     }
-    
-    // Send warning/notification only
-    await reply('⚠️ This is a view-once message. Please open it manually to view the media.\n\nSierra MD\nPowered by Sierra Tech');
+
+    await reply(
+      `⚠️ View-once ${mediaType || 'media'} detected.\n` +
+      `Do not screenshot or share.\n` +
+      `Open it manually in WhatsApp to view.\n\n` +
+      `Sierra MD`
+    );
   } catch (e) {
-    console.log(`[VV Error]: ${e.message}`);
-    await reply(`Oops! An error occurred: ${e.message}\n\nSierra MD\nPowered by Sierra Tech`);
+    console.error('[VV ERROR]', e.message);
+    await reply(`Error checking view-once: ${e.message || 'unknown error'}`);
   }
 });
