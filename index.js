@@ -1,3 +1,4 @@
+// index.js
 const {
   default: makeWASocket,
   useMultiFileAuthState,
@@ -15,7 +16,7 @@ const { commands } = require('./command');
 
 global.startTime = Date.now();
 
-// Load plugins (shared across sessions)
+// Load plugins
 require('./plugins/vv');
 require('./plugins/alive');
 require('./plugins/anti');
@@ -75,7 +76,7 @@ async function connectSession(index) {
     }
   });
 
-  // Per-session state
+  // Per-session state (added VV toggle)
   const sessionState = {
     OWNER_IDLE_MS: 10 * 60 * 1000,
     lastOwnerActivity: Date.now(),
@@ -88,6 +89,9 @@ async function connectSession(index) {
     ANTI: {
       antidelete: { enabled: false },
       antiedit: { enabled: false }
+    },
+    VV: {
+      enabled: false
     }
   };
 
@@ -110,7 +114,7 @@ async function connectSession(index) {
       return;
     }
 
-    // Update owner activity for away detection
+    // Update owner activity
     if (isFromBot) sessionState.lastOwnerActivity = Date.now();
 
     const body =
@@ -121,7 +125,7 @@ async function connectSession(index) {
       '';
     const text = body.trim();
 
-    // Cache messages in DMs (both directions to improve anti reliability)
+    // Cache for anti
     if (!isGroup) {
       sessionState.recentMessages.set(msgId, {
         from,
@@ -129,7 +133,6 @@ async function connectSession(index) {
         ts: Date.now()
       });
 
-      // Cache media only if anti-delete is enabled
       if (sessionState.ANTI.antidelete.enabled && (msg.message.imageMessage || msg.message.videoMessage)) {
         const type = msg.message.imageMessage ? 'image' : 'video';
         const node = msg.message.imageMessage || msg.message.videoMessage;
@@ -142,7 +145,7 @@ async function connectSession(index) {
       }
     }
 
-    // AUTO-AWAY logic (unchanged)
+    // Auto-away
     const ownerOffline = Date.now() - sessionState.lastOwnerActivity > sessionState.OWNER_IDLE_MS;
     if (ownerOffline && !isGroup && !isFromBot) {
       const now = Date.now();
@@ -153,6 +156,53 @@ async function connectSession(index) {
         const replyText = global.AWAY.message.replace('{name}', name);
         await conn.sendMessage(from, { text: replyText });
         return;
+      }
+    }
+
+    // Auto View-Once handler (new)
+    if (sessionState.VV.enabled && !isGroup && !isFromBot) {
+      let node = null;
+      let type = null;
+      if (msg.message.viewOnceMessage?.message) {
+        const inner = msg.message.viewOnceMessage.message;
+        if (inner.imageMessage) {
+          node = inner.imageMessage;
+          type = 'image';
+        } else if (inner.videoMessage) {
+          node = inner.videoMessage;
+          type = 'video';
+        }
+      } else if (msg.message.viewOnceMessageV2?.message) {
+        const inner = msg.message.viewOnceMessageV2.message;
+        if (inner.imageMessage) {
+          node = inner.imageMessage;
+          type = 'image';
+        } else if (inner.videoMessage) {
+          node = inner.videoMessage;
+          type = 'video';
+        }
+      }
+
+      if (node && type) {
+        try {
+          // Mark as read (normal behavior)
+          await conn.readMessages([msg.key]);
+
+          // Download
+          const stream = await downloadContentFromMessage(node, type);
+          let buffer = Buffer.from([]);
+          for await (const c of stream) buffer = Buffer.concat([buffer, c]);
+
+          // Forward to owner DM
+          const ownerJid = `${ownerNumber}@s.whatsapp.net`;
+          const chatName = msg.pushName || from.split('@')[0];
+          await conn.sendMessage(ownerJid, {
+            [type]: buffer,
+            caption: `View-once media received in ${chatName}.`
+          });
+        } catch (e) {
+          console.error('[VV Auto Error]', e);
+        }
       }
     }
 
@@ -177,7 +227,7 @@ async function connectSession(index) {
     }
   });
 
-  // Anti-delete & anti-edit with improved detection
+  // Anti-delete/edit
   conn.ev.on('messages.update', async (updates) => {
     for (const u of updates) {
       const id = u.key?.id;
@@ -197,7 +247,6 @@ async function connectSession(index) {
       const cachedMedia = sessionState.recentMedia.get(id);
       if (!cached && !cachedMedia) continue;
 
-      // Anti-delete
       if (sessionState.ANTI.antidelete.enabled && u.update?.message === null) {
         if (cachedMedia) {
           await conn.sendMessage(from, {
@@ -213,7 +262,6 @@ async function connectSession(index) {
         sessionState.recentMessages.delete(id);
       }
 
-      // Anti-edit - robust nested check
       if (sessionState.ANTI.antiedit.enabled && u.update?.message) {
         if (!cached) continue;
 
@@ -221,8 +269,7 @@ async function connectSession(index) {
           u.update.message,
           u.update.message?.message,
           u.update.message?.editedMessage?.message,
-          u.update.message?.editedMessage,
-          u.update.message?.conversation ? { conversation: u.update.message.conversation } : null
+          u.update.message?.editedMessage
         ].filter(Boolean);
 
         let newText = '';
