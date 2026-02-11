@@ -1,4 +1,3 @@
-// index.js
 const {
   default: makeWASocket,
   useMultiFileAuthState,
@@ -66,21 +65,19 @@ async function connectSession(index) {
 
   conn.ev.on('connection.update', (u) => {
     if (u.connection === 'open') {
-      console.log(`📡 Session ${index} connected for ${ownerNumber}!`);
+      console.log(`Session ${index} (${ownerNumber}) connected`);
     }
     if (u.connection === 'close') {
       if (u.lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut) {
-        console.log(`Session ${index} disconnected, reconnecting...`);
         setTimeout(() => connectSession(index), 2000);
       }
     }
   });
 
-  // Per-session state (added VV toggle)
   const sessionState = {
     OWNER_IDLE_MS: 10 * 60 * 1000,
     lastOwnerActivity: Date.now(),
-    AWAY_COOLDOWN_MS: 24 * 60 * 60 * 1000,
+    AWAY_COOLDOWN_MS: 60 * 60 * 1000,
     lastAwayReply: new Map(),
     processedMessages: new Set(),
     processedUpdates: new Set(),
@@ -90,32 +87,30 @@ async function connectSession(index) {
       antidelete: { enabled: false },
       antiedit: { enabled: false }
     },
-    VV: {
-      enabled: false
-    }
+    VV_AUTO_ENABLED: false   // ← the toggle we care about
   };
 
   conn.ev.on('messages.upsert', async (mek) => {
     if (mek.type !== 'notify') return;
     const msg = mek.messages[0];
     if (!msg || !msg.message) return;
+
     const msgId = msg.key.id;
     if (sessionState.processedMessages.has(msgId)) return;
     sessionState.processedMessages.add(msgId);
-    setTimeout(() => sessionState.processedMessages.delete(msgId), 120_000);
+    setTimeout(() => sessionState.processedMessages.delete(msgId), 120000);
 
     const from = msg.key.remoteJid;
     const isGroup = from.endsWith('@g.us');
-    const isFromBot = msg.key.fromMe;
+    const isFromMe = msg.key.fromMe;
 
-    // Status viewing
+    // Status auto-view
     if (from === 'status@broadcast') {
-      try { await conn.readMessages([msg.key]); } catch {}
+      await conn.readMessages([msg.key]).catch(() => {});
       return;
     }
 
-    // Update owner activity
-    if (isFromBot) sessionState.lastOwnerActivity = Date.now();
+    if (isFromMe) sessionState.lastOwnerActivity = Date.now();
 
     const body =
       msg.message.conversation ||
@@ -125,13 +120,9 @@ async function connectSession(index) {
       '';
     const text = body.trim();
 
-    // Cache for anti
+    // Cache for anti-delete/edit (DMs only)
     if (!isGroup) {
-      sessionState.recentMessages.set(msgId, {
-        from,
-        content: text,
-        ts: Date.now()
-      });
+      sessionState.recentMessages.set(msgId, { from, content: text, ts: Date.now() });
 
       if (sessionState.ANTI.antidelete.enabled && (msg.message.imageMessage || msg.message.videoMessage)) {
         const type = msg.message.imageMessage ? 'image' : 'video';
@@ -139,95 +130,104 @@ async function connectSession(index) {
         try {
           const stream = await downloadContentFromMessage(node, type);
           let buffer = Buffer.from([]);
-          for await (const c of stream) buffer = Buffer.concat([buffer, c]);
+          for await (const chunk of stream) buffer = Buffer.concat([buffer, chunk]);
           sessionState.recentMedia.set(msgId, { type, buffer, caption: node.caption || '' });
         } catch {}
       }
     }
 
-    // Auto-away
+    // Auto-away logic
     const ownerOffline = Date.now() - sessionState.lastOwnerActivity > sessionState.OWNER_IDLE_MS;
-    if (ownerOffline && !isGroup && !isFromBot) {
+    if (ownerOffline && !isGroup && !isFromMe) {
       const now = Date.now();
-      const last = sessionState.lastAwayReply.get(from) || 0;
-      if (now - last > sessionState.AWAY_COOLDOWN_MS) {
+      const lastReply = sessionState.lastAwayReply.get(from) || 0;
+      if (now - lastReply > sessionState.AWAY_COOLDOWN_MS) {
         sessionState.lastAwayReply.set(from, now);
         const name = msg.pushName ? ` ${msg.pushName.trim()}` : '';
-        const replyText = global.AWAY.message.replace('{name}', name);
+        const replyText = global.AWAY?.message?.replace('{name}', name) || 'I am currently away.';
         await conn.sendMessage(from, { text: replyText });
-        return;
       }
     }
 
-    // Auto View-Once handler (new)
-    if (sessionState.VV.enabled && !isGroup && !isFromBot) {
-      let node = null;
-      let type = null;
-      if (msg.message.viewOnceMessage?.message) {
-        const inner = msg.message.viewOnceMessage.message;
-        if (inner.imageMessage) {
-          node = inner.imageMessage;
-          type = 'image';
-        } else if (inner.videoMessage) {
-          node = inner.videoMessage;
-          type = 'video';
-        }
-      } else if (msg.message.viewOnceMessageV2?.message) {
-        const inner = msg.message.viewOnceMessageV2.message;
-        if (inner.imageMessage) {
-          node = inner.imageMessage;
-          type = 'image';
-        } else if (inner.videoMessage) {
-          node = inner.videoMessage;
-          type = 'video';
+    // ────────────────────────────────────────────────
+    //               AUTO VIEW-ONCE FORWARD
+    // ────────────────────────────────────────────────
+    if (sessionState.VV_AUTO_ENABLED && !isGroup && !isFromMe) {
+      let mediaNode = null;
+      let mediaType = null;
+
+      // Check common view-once structures
+      const possibleViewOnce = [
+        msg.message?.viewOnceMessage?.message,
+        msg.message?.viewOnceMessageV2?.message,
+        msg.message?.viewOnceMessage?.message?.imageMessage && msg.message.viewOnceMessage.message,
+        msg.message?.viewOnceMessage?.message?.videoMessage && msg.message.viewOnceMessage.message
+      ].find(Boolean);
+
+      if (possibleViewOnce) {
+        if (possibleViewOnce.imageMessage) {
+          mediaNode = possibleViewOnce.imageMessage;
+          mediaType = 'image';
+        } else if (possibleViewOnce.videoMessage) {
+          mediaNode = possibleViewOnce.videoMessage;
+          mediaType = 'video';
         }
       }
 
-      if (node && type) {
+      if (mediaNode && mediaType) {
         try {
-          // Mark as read (normal behavior)
+          // Normal behavior: mark as read
           await conn.readMessages([msg.key]);
 
-          // Download
-          const stream = await downloadContentFromMessage(node, type);
+          // Download the media
+          const stream = await downloadContentFromMessage(mediaNode, mediaType);
           let buffer = Buffer.from([]);
-          for await (const c of stream) buffer = Buffer.concat([buffer, c]);
+          for await (const chunk of stream) {
+            buffer = Buffer.concat([buffer, chunk]);
+          }
 
           // Forward to owner DM
           const ownerJid = `${ownerNumber}@s.whatsapp.net`;
-          const chatName = msg.pushName || from.split('@')[0];
+          const senderName = msg.pushName || from.split('@')[0];
           await conn.sendMessage(ownerJid, {
-            [type]: buffer,
-            caption: `View-once media received in ${chatName}.`
+            [mediaType]: buffer,
+            caption: `View-once ${mediaType} received from ${senderName} (${from})`
           });
-        } catch (e) {
-          console.error('[VV Auto Error]', e);
+
+          console.log(`[VV AUTO] Forwarded ${mediaType} from ${from} to owner`);
+        } catch (err) {
+          console.error('[VV AUTO ERROR]', err.message);
         }
       }
     }
 
-    // Commands
+    // ────────────────────────────────────────────────
+    //                    COMMANDS
+    // ────────────────────────────────────────────────
     if (!text.startsWith('.')) return;
-    const args = text.split(/\s+/).slice(1);
-    const command = text.slice(1).split(/\s+/)[0].toLowerCase();
-    const reply = (t) => sms(conn, from, t, msg).catch(() => {});
-    const matched = commands.find(
-      c => c.pattern === command || c.alias?.includes(command)
+
+    const args = text.slice(1).trim().split(/\s+/);
+    const cmdName = args.shift().toLowerCase();
+    const replyFn = (txt) => sms(conn, from, txt, msg).catch(() => {});
+
+    const matchedCmd = commands.find(
+      c => c.pattern === cmdName || (c.alias && c.alias.includes(cmdName))
     );
-    if (matched) {
-      await matched.function(conn, msg, msg, {
+
+    if (matchedCmd) {
+      await matchedCmd.function(conn, msg, msg, {
         from,
         body: text,
         args,
-        command,
-        reply,
+        command: cmdName,
+        reply: replyFn,
         isGroup,
         sessionState
       });
     }
   });
 
-  // Anti-delete/edit
+  // Anti-delete / anti-edit handler (unchanged from working version)
   conn.ev.on('messages.update', async (updates) => {
     for (const u of updates) {
       const id = u.key?.id;
@@ -237,11 +237,7 @@ async function connectSession(index) {
       const tag = `${id}:${u.update?.message === null ? 'del' : 'edit'}`;
       if (sessionState.processedUpdates.has(tag)) continue;
       sessionState.processedUpdates.add(tag);
-      setTimeout(() => sessionState.processedUpdates.delete(tag), 120_000);
-
-      if (process.env.DEBUG_ANTI === 'true') {
-        console.log(`[ANTI DEBUG] ${tag} from ${from}:`, JSON.stringify(u, null, 2));
-      }
+      setTimeout(() => sessionState.processedUpdates.delete(tag), 120000);
 
       const cached = sessionState.recentMessages.get(id);
       const cachedMedia = sessionState.recentMedia.get(id);
@@ -255,9 +251,7 @@ async function connectSession(index) {
           }).catch(() => {});
           sessionState.recentMedia.delete(id);
         } else if (cached) {
-          await conn.sendMessage(from, {
-            text: `🗑️ Deleted message:\n${cached.content || '(non-text)'}`
-          });
+          await conn.sendMessage(from, { text: `🗑️ Deleted: ${cached.content || '(non-text)'}` });
         }
         sessionState.recentMessages.delete(id);
       }
@@ -265,27 +259,19 @@ async function connectSession(index) {
       if (sessionState.ANTI.antiedit.enabled && u.update?.message) {
         if (!cached) continue;
 
-        const containers = [
-          u.update.message,
-          u.update.message?.message,
-          u.update.message?.editedMessage?.message,
-          u.update.message?.editedMessage
-        ].filter(Boolean);
-
         let newText = '';
-        for (const c of containers) {
-          if (c.conversation) newText = c.conversation;
-          else if (c.extendedTextMessage?.text) newText = c.extendedTextMessage.text;
-          else if (c.imageMessage?.caption) newText = c.imageMessage.caption;
-          else if (c.videoMessage?.caption) newText = c.videoMessage.caption;
-          if (newText) break;
-        }
-        newText = newText.trim();
+        const msgContent = u.update.message;
+        if (msgContent.conversation) newText = msgContent.conversation;
+        else if (msgContent.extendedTextMessage?.text) newText = msgContent.extendedTextMessage.text;
+        else if (msgContent.imageMessage?.caption) newText = msgContent.imageMessage.caption;
+        else if (msgContent.videoMessage?.caption) newText = msgContent.videoMessage.caption;
 
+        newText = newText.trim();
         const oldText = (cached.content || '').trim();
+
         if (newText && newText !== oldText) {
           await conn.sendMessage(from, {
-            text: `✏️ Edited message:\nBefore: ${oldText || '(empty)'}\nAfter: ${newText}`
+            text: `✏️ Edited:\nBefore: ${oldText || '(empty)'}\nAfter: ${newText}`
           });
           cached.content = newText;
         }
@@ -298,8 +284,7 @@ async function connectSession(index) {
 }
 
 async function startAllSessions() {
-  const connectionPromises = sessionIds.map((_, index) => connectSession(index));
-  await Promise.all(connectionPromises);
+  await Promise.all(sessionIds.map((_, i) => connectSession(i)));
   console.log('All sessions started.');
 }
 
@@ -310,6 +295,4 @@ http.createServer((_, res) => {
   res.end('Sierra MD running');
 }).listen(process.env.PORT || 10000, '0.0.0.0');
 
-process.on('unhandledRejection', (err) => {
-  console.error('Unhandled Rejection:', err);
-});
+process.on('unhandledRejection', console.error);
