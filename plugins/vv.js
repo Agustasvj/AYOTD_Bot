@@ -1,16 +1,23 @@
-// plugins/vv.js
 const { cmd } = require('../command');
 
 cmd({
   pattern: 'vv',
-  desc: 'Toggle auto view-once handler (DM only)',
+  desc: 'Toggle auto forward of view-once media in DMs',
   category: 'media',
   filename: __filename
 }, async (conn, mek, m, { args, reply, sessionState }) => {
   const state = (args[0] || '').toLowerCase();
+
   if (!['on', 'off'].includes(state)) {
-    return reply('Usage: .vv on|off\n\nWhen on, view-once media in DMs is downloaded and forwarded to your private DM.');
+    const status = sessionState.VV_AUTO_ENABLED ? 'ON' : 'OFF';
+    return reply(
+      `Auto view-once forward is currently ${status}\n\n` +
+      `Usage:\n` +
+      `.vv on   → enable auto forward to your DM\n` +
+      `.vv off  → disable`
+    );
   }
-  sessionState.VV.enabled = state === 'on';
-  await reply(`✅ View-once auto handler ${state.toUpperCase()} (DM only)`);
+
+  sessionState.VV_AUTO_ENABLED = state === 'on';
+  await reply(`Auto view-once forward turned ${state.toUpperCase()}`);
 });
