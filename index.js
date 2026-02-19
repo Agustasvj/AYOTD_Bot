@@ -15,11 +15,12 @@ const { commands } = require('./command');
 
 global.startTime = Date.now();
 
-// Load plugins
+// Load all plugins (including the new sticker one)
 require('./plugins/vv');
 require('./plugins/alive');
 require('./plugins/anti');
 require('./plugins/away');
+require('./plugins/sticker');  // ← New sticker plugin
 
 // Parse ENV for Multi-Session
 const sessionIds = process.env.SESSION_IDS ? process.env.SESSION_IDS.split(',').map(s => s.trim()) : [];
@@ -69,6 +70,7 @@ async function connectSession(index) {
     }
     if (u.connection === 'close') {
       if (u.lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut) {
+        console.log(`Session ${index} disconnected, reconnecting...`);
         setTimeout(() => connectSession(index), 2000);
       }
     }
@@ -87,7 +89,7 @@ async function connectSession(index) {
       antidelete: { enabled: false },
       antiedit: { enabled: false }
     },
-    VV_AUTO_ENABLED: false   // ← the toggle we care about
+    VV_AUTO_ENABLED: false
   };
 
   conn.ev.on('messages.upsert', async (mek) => {
@@ -104,7 +106,6 @@ async function connectSession(index) {
     const isGroup = from.endsWith('@g.us');
     const isFromMe = msg.key.fromMe;
 
-    // Status auto-view
     if (from === 'status@broadcast') {
       await conn.readMessages([msg.key]).catch(() => {});
       return;
@@ -120,7 +121,7 @@ async function connectSession(index) {
       '';
     const text = body.trim();
 
-    // Cache for anti-delete/edit (DMs only)
+    // Cache for anti features (DMs only)
     if (!isGroup) {
       sessionState.recentMessages.set(msgId, { from, content: text, ts: Date.now() });
 
@@ -136,7 +137,7 @@ async function connectSession(index) {
       }
     }
 
-    // Auto-away logic
+    // Auto-away
     const ownerOffline = Date.now() - sessionState.lastOwnerActivity > sessionState.OWNER_IDLE_MS;
     if (ownerOffline && !isGroup && !isFromMe) {
       const now = Date.now();
@@ -149,14 +150,11 @@ async function connectSession(index) {
       }
     }
 
-    // ────────────────────────────────────────────────
-    //               AUTO VIEW-ONCE FORWARD
-    // ────────────────────────────────────────────────
+    // Auto view-once forward (as previously implemented)
     if (sessionState.VV_AUTO_ENABLED && !isGroup && !isFromMe) {
       let mediaNode = null;
       let mediaType = null;
 
-      // Check common view-once structures
       const possibleViewOnce = [
         msg.message?.viewOnceMessage?.message,
         msg.message?.viewOnceMessageV2?.message,
@@ -176,17 +174,14 @@ async function connectSession(index) {
 
       if (mediaNode && mediaType) {
         try {
-          // Normal behavior: mark as read
           await conn.readMessages([msg.key]);
 
-          // Download the media
           const stream = await downloadContentFromMessage(mediaNode, mediaType);
           let buffer = Buffer.from([]);
           for await (const chunk of stream) {
             buffer = Buffer.concat([buffer, chunk]);
           }
 
-          // Forward to owner DM
           const ownerJid = `${ownerNumber}@s.whatsapp.net`;
           const senderName = msg.pushName || from.split('@')[0];
           await conn.sendMessage(ownerJid, {
@@ -201,9 +196,7 @@ async function connectSession(index) {
       }
     }
 
-    // ────────────────────────────────────────────────
-    //                    COMMANDS
-    // ────────────────────────────────────────────────
+    // Commands processing
     if (!text.startsWith('.')) return;
 
     const args = text.slice(1).trim().split(/\s+/);
@@ -227,7 +220,7 @@ async function connectSession(index) {
     }
   });
 
-  // Anti-delete / anti-edit handler (unchanged from working version)
+  // Anti-delete / anti-edit
   conn.ev.on('messages.update', async (updates) => {
     for (const u of updates) {
       const id = u.key?.id;
