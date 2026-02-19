@@ -11,7 +11,7 @@
     "node": "20.x"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "github:cheekydavy/bail",
+    "@whiskeysockets/baileys": "^6.7.7",
     "pino": "^8.0.0",
     "jimp": "^0.16.13",
     "sharp": "^0.33.5",
