@@ -13,7 +13,7 @@
   "dependencies": {
     "@whiskeysockets/baileys": "github:cheekydavy/bail",
     "pino": "^8.0.0",
-    "jimp": "^0.16.13"
+    "jimp": "^0.16.13",
     "sharp": "^0.33.5",
     "fluent-ffmpeg": "^2.1.3"
   },
