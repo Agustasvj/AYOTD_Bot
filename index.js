@@ -221,15 +221,16 @@ await fs.writeFile(
     );
 
     if (matchedCmd) {
-      await matchedCmd.function(conn, msg, msg, {
-        from,
-        body: text,
-        args,
-        command: cmdName,
-        reply: replyFn,
-        isGroup,
-        sessionState
-      });
+    await matchedCmd.function(conn, msg, msg, {
+      from,
+      body: text,
+      args,
+      command: cmdName,
+      reply: replyFn,
+      isGroup,
+      ownerNumber,
+      sessionState
+    });
     }
   });
 
