@@ -42,11 +42,17 @@ async function connectSession(index) {
     if (err.code !== 'EEXIST') throw err;
   }
 
-  const decoded = Buffer.from(sessionId, 'base64').toString('utf-8');
-  await fs.writeFile(
-    `${sessionPath}/creds.json`,
-    JSON.stringify(JSON.parse(decoded), null, 2)
-  );
+const decoded = JSON.parse(
+  Buffer.from(sessionId, 'base64').toString('utf-8')
+);
+
+// Support both formats
+const creds = decoded.creds ? decoded.creds : decoded;
+
+await fs.writeFile(
+  `${sessionPath}/creds.json`,
+  JSON.stringify(creds, null, 2)
+);
 
   const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
   const { version } = await fetchLatestWaWebVersion();
