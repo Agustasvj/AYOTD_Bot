@@ -81,7 +81,7 @@ await fs.writeFile(
   });
 
   const sessionState = {
-    OWNER_IDLE_MS: 10 * 60 * 1000,
+    OWNER_IDLE_MS: 30 * 60 * 1000,
     lastOwnerActivity: Date.now(),
     AWAY_COOLDOWN_MS: 24 * 60 * 60 * 1000,
     lastAwayReply: new Map(),
