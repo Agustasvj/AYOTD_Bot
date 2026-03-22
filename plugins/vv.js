@@ -7,26 +7,30 @@ cmd({
   category: 'media',
   filename: __filename
 },
-async (conn, mek, m, { from, quoted, reply }) => {
+async (conn, mek, m, { from, reply }) => {
   try {
-    if (!quoted) {
+    const quotedMessage =
+      m.message?.extendedTextMessage?.contextInfo?.quotedMessage ||
+      m.quoted?.message ||
+      null;
+
+    if (!quotedMessage) {
       return await reply('Please reply to a view-once photo or video to decrypt it.');
     }
 
     // Debug: Log the quoted message structure
-    console.log('[VV Debug] Quoted Message:', JSON.stringify(quoted.message, null, 2));
+    console.log('[VV Debug] Quoted Message:', JSON.stringify(quotedMessage, null, 2));
 
-    // Check for view-once media in the quoted message (reply context)
+    // Normalize view-once container to actual media payload
+    const payload = quotedMessage.viewOnceMessage?.message || quotedMessage;
+
     let mediaType, media;
-    if (quoted.message.extendedTextMessage && quoted.message.extendedTextMessage.contextInfo && quoted.message.extendedTextMessage.contextInfo.quotedMessage) {
-      const quotedMsg = quoted.message.extendedTextMessage.contextInfo.quotedMessage;
-      if (quotedMsg.imageMessage && quotedMsg.imageMessage.viewOnce) {
-        mediaType = 'image';
-        media = quotedMsg.imageMessage;
-      } else if (quotedMsg.videoMessage && quotedMsg.videoMessage.viewOnce) {
-        mediaType = 'video';
-        media = quotedMsg.videoMessage;
-      }
+    if (payload.imageMessage) {
+      mediaType = 'image';
+      media = payload.imageMessage;
+    } else if (payload.videoMessage) {
+      mediaType = 'video';
+      media = payload.videoMessage;
     }
 
     if (!media) {
@@ -34,13 +38,10 @@ async (conn, mek, m, { from, quoted, reply }) => {
     }
 
     // Debug: Log the media details
-    console.log(`[VV Debug] Media Type: ${mediaType}, Media URL: ${media.url}`);
-
-    // Extract the message content for decryption
-    const messageContent = mediaType === 'image' ? quoted.message.extendedTextMessage.contextInfo.quotedMessage.imageMessage : quoted.message.extendedTextMessage.contextInfo.quotedMessage.videoMessage;
+    console.log(`[VV Debug] Media Type: ${mediaType}, Media URL: ${media.url || 'N/A'}`);
 
     // Download and decrypt the media content
-    const stream = await downloadContentFromMessage(messageContent, mediaType);
+    const stream = await downloadContentFromMessage(media, mediaType);
     let buffer = Buffer.from([]);
     for await (const chunk of stream) {
       buffer = Buffer.concat([buffer, chunk]);
