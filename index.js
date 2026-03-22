@@ -92,8 +92,7 @@ await fs.writeFile(
     ANTI: {
       antidelete: { enabled: false },
       antiedit: { enabled: false }
-    },
-    VV_AUTO_ENABLED: false   // ← the toggle we care about
+    }
   };
 
   conn.ev.on('messages.upsert', async (mek) => {
@@ -152,58 +151,6 @@ await fs.writeFile(
         const name = msg.pushName ? ` ${msg.pushName.trim()}` : '';
         const replyText = global.AWAY?.message?.replace('{name}', name) || 'I am currently away.';
         await conn.sendMessage(from, { text: replyText });
-      }
-    }
-
-    // ────────────────────────────────────────────────
-    //               AUTO VIEW-ONCE FORWARD
-    // ────────────────────────────────────────────────
-    if (sessionState.VV_AUTO_ENABLED && !isGroup && !isFromMe) {
-      let mediaNode = null;
-      let mediaType = null;
-
-      // Check common view-once structures
-      const possibleViewOnce = [
-        msg.message?.viewOnceMessage?.message,
-        msg.message?.viewOnceMessageV2?.message,
-        msg.message?.viewOnceMessage?.message?.imageMessage && msg.message.viewOnceMessage.message,
-        msg.message?.viewOnceMessage?.message?.videoMessage && msg.message.viewOnceMessage.message
-      ].find(Boolean);
-
-      if (possibleViewOnce) {
-        if (possibleViewOnce.imageMessage) {
-          mediaNode = possibleViewOnce.imageMessage;
-          mediaType = 'image';
-        } else if (possibleViewOnce.videoMessage) {
-          mediaNode = possibleViewOnce.videoMessage;
-          mediaType = 'video';
-        }
-      }
-
-      if (mediaNode && mediaType) {
-        try {
-          // Normal behavior: mark as read
-          await conn.readMessages([msg.key]);
-
-          // Download the media
-          const stream = await downloadContentFromMessage(mediaNode, mediaType);
-          let buffer = Buffer.from([]);
-          for await (const chunk of stream) {
-            buffer = Buffer.concat([buffer, chunk]);
-          }
-
-          // Forward to owner DM
-          const ownerJid = `${ownerNumber}@s.whatsapp.net`;
-          const senderName = msg.pushName || from.split('@')[0];
-          await conn.sendMessage(ownerJid, {
-            [mediaType]: buffer,
-            caption: `View-once ${mediaType} received from ${senderName} (${from})`
-          });
-
-          console.log(`[VV AUTO] Forwarded ${mediaType} from ${from} to owner`);
-        } catch (err) {
-          console.error('[VV AUTO ERROR]', err.message);
-        }
       }
     }
 
