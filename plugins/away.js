@@ -3,8 +3,7 @@ const { cmd } = require('../command');
 if (!global.AWAY) {
   global.AWAY = {
     scope: 'dm',
-    message: `Hey 👋{name}
-I’m offline right now — leave your message y te respondo pronto 😊`
+    message: `Hey {name} I'm away rn, please leave a message.`
   };
 }
 
