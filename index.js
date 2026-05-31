@@ -149,7 +149,7 @@ await fs.writeFile(
       if (now - lastReply > sessionState.AWAY_COOLDOWN_MS) {
         sessionState.lastAwayReply.set(from, now);
         const name = msg.pushName ? ` ${msg.pushName.trim()}` : '';
-        const replyText = global.AWAY?.message?.replace('{name}', name) || 'I am currently away.';
+        const replyText = global.AWAY?.message?.replace('{name}', name) || '';
         await conn.sendMessage(from, { text: replyText });
       }
     }
