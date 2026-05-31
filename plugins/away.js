@@ -3,7 +3,7 @@ const { cmd } = require('../command');
 if (!global.AWAY) {
   global.AWAY = {
     scope: 'dm',
-    message: `Hey {name} I'm away rn, please leave a message.`
+    message: ``
   };
 }
 
