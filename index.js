@@ -19,7 +19,6 @@ global.startTime = Date.now();
 require('./plugins/vv');
 require('./plugins/alive');
 require('./plugins/anti');
-require('./plugins/away');
 
 // Parse ENV for Multi-Session
 const sessionIds = process.env.SESSION_IDS ? process.env.SESSION_IDS.split(',').map(s => s.trim()) : [];
@@ -79,22 +78,7 @@ await fs.writeFile(
       }
     }
   });
-
-  const sessionState = {
-    OWNER_IDLE_MS: 30 * 60 * 1000,
-    lastOwnerActivity: Date.now(),
-    AWAY_COOLDOWN_MS: 24 * 60 * 60 * 1000,
-    lastAwayReply: new Map(),
-    processedMessages: new Set(),
-    processedUpdates: new Set(),
-    recentMessages: new Map(),
-    recentMedia: new Map(),
-    ANTI: {
-      antidelete: { enabled: false },
-      antiedit: { enabled: false }
-    }
-  };
-
+  
   conn.ev.on('messages.upsert', async (mek) => {
     if (mek.type !== 'notify') return;
     const msg = mek.messages[0];
@@ -138,19 +122,6 @@ await fs.writeFile(
           for await (const chunk of stream) buffer = Buffer.concat([buffer, chunk]);
           sessionState.recentMedia.set(msgId, { type, buffer, caption: node.caption || '' });
         } catch {}
-      }
-    }
-
-    // Auto-away logic
-    const ownerOffline = Date.now() - sessionState.lastOwnerActivity > sessionState.OWNER_IDLE_MS;
-    if (ownerOffline && !isGroup && !isFromMe) {
-      const now = Date.now();
-      const lastReply = sessionState.lastAwayReply.get(from) || 0;
-      if (now - lastReply > sessionState.AWAY_COOLDOWN_MS) {
-        sessionState.lastAwayReply.set(from, now);
-        const name = msg.pushName ? ` ${msg.pushName.trim()}` : '';
-        const replyText = global.AWAY?.message?.replace('{name}', name) || '';
-        await conn.sendMessage(from, { text: replyText });
       }
     }
 
