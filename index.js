@@ -57,17 +57,24 @@ async function connectSession(index) {
     if (err.code !== 'EEXIST') throw err;
   }
 
-const decoded = JSON.parse(
-  Buffer.from(sessionId, 'base64').toString('utf-8')
-);
+  // Only seed creds.json on first run — after that Baileys manages it.
+  // Overwriting on every restart wipes Signal pre-keys and causes
+  // "Waiting for this message" decryption failures.
+  const credsPath = `${sessionPath}/creds.json`;
+  let credsFileExists = false;
+  try {
+    await fs.access(credsPath);
+    credsFileExists = true;
+  } catch { /* file doesn't exist yet */ }
 
-// Support both formats
-const creds = decoded.creds ? decoded.creds : decoded;
-
-await fs.writeFile(
-  `${sessionPath}/creds.json`,
-  JSON.stringify(creds, null, 2)
-);
+  if (!credsFileExists) {
+    const decoded = JSON.parse(Buffer.from(sessionId, 'base64').toString('utf-8'));
+    const creds = decoded.creds ? decoded.creds : decoded;
+    await fs.writeFile(credsPath, JSON.stringify(creds, null, 2));
+    console.log(`Session ${index}: wrote initial creds.json`);
+  } else {
+    console.log(`Session ${index}: using existing auth state`);
+  }
 
   const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
   const { version } = await fetchLatestWaWebVersion();
