@@ -19,6 +19,7 @@ global.startTime = Date.now();
 require('./plugins/vv');
 require('./plugins/alive');
 require('./plugins/anti');
+require('./plugins/sticker');
 
 // Parse ENV for Multi-Session
 const sessionIds = process.env.SESSION_IDS ? process.env.SESSION_IDS.split(',').map(s => s.trim()) : [];
@@ -111,7 +112,9 @@ await fs.writeFile(
 
     // Status auto-view
     if (from === 'status@broadcast') {
-      await conn.readMessages([msg.key]).catch(() => {});
+      if (!isFromMe) {
+        await conn.readMessages([msg.key]).catch(() => {});
+      }
       return;
     }
 
@@ -155,16 +158,17 @@ await fs.writeFile(
     );
 
     if (matchedCmd) {
-    await matchedCmd.function(conn, msg, msg, {
-      from,
-      body: text,
-      args,
-      command: cmdName,
-      reply: replyFn,
-      isGroup,
-      ownerNumber,
-      sessionState
-    });
+      await matchedCmd.function(conn, msg, msg, {
+        from,
+        body: text,
+        args,
+        command: cmdName,
+        reply: replyFn,
+        quoted: msg,
+        isGroup,
+        ownerNumber,
+        sessionState
+      });
     }
   });
 
