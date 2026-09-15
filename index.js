@@ -73,7 +73,7 @@ await fs.writeFile(
     browser: Browsers.macOS('Chrome'),
     auth: state,
     version,
-    syncFullHistory: true,
+    syncFullHistory: false,
     keepAliveIntervalMs: 30000,
     defaultQueryTimeoutMs: 60000
   });
