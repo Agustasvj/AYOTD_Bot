@@ -121,29 +121,24 @@ async function connectSession(index) {
   });
   
   conn.ev.on('messages.upsert', async (mek) => {
-    // Cache every message for getMessage decryption retries
+    // Process ALL messages in the batch for status viewing first
+    // (statuses can arrive as any type — 'notify', 'append', etc.)
     for (const m of mek.messages) {
+      // Cache for decryption retries
       if (m.key?.id && m.message) {
         msgStore.set(m.key.id, m.message);
         setTimeout(() => msgStore.delete(m.key.id), 300000);
       }
-    }
-
-    // Auto-view statuses — read the key unconditionally (even if message
-    // payload is null/undecrypted). Matches proven working bot behaviour.
-    for (const m of mek.messages) {
+      // Auto-view status — exactly like the reference bot, no guards
       if (m.key?.remoteJid === 'status@broadcast' && !m.key?.fromMe) {
-        await conn.readMessages([m.key]).catch(() => {});
+        try { await conn.readMessages([m.key]); } catch (_) {}
       }
     }
 
+    // Only handle commands on notify events
     if (mek.type !== 'notify') return;
     const msg = mek.messages[0];
-    if (!msg) return;
-
-    // Status already handled above
-    if (msg.key?.remoteJid === 'status@broadcast') return;
-
+    if (!msg || msg.key?.remoteJid === 'status@broadcast') return;
     if (!msg.message) return;
 
     const msgId = msg.key.id;
