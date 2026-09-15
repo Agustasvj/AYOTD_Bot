@@ -9,20 +9,23 @@ cmd({
 },
 async (conn, mek, m, { from, reply }) => {
   try {
-    const quotedMessage =
-      m.message?.extendedTextMessage?.contextInfo?.quotedMessage ||
-      m.quoted?.message ||
-      null;
+    // Get the quoted message from context info
+    const contextInfo = mek.message?.extendedTextMessage?.contextInfo
+      || mek.message?.imageMessage?.contextInfo
+      || mek.message?.videoMessage?.contextInfo;
+
+    const quotedMessage = contextInfo?.quotedMessage;
 
     if (!quotedMessage) {
-      return await reply('Please reply to a view-once photo or video to decrypt it.');
+      return await reply('Please *reply* to a view-once photo or video.');
     }
 
-    // Debug: Log the quoted message structure
-    console.log('[VV Debug] Quoted Message:', JSON.stringify(quotedMessage, null, 2));
-
-    // Normalize view-once container to actual media payload
-    const payload = quotedMessage.viewOnceMessage?.message || quotedMessage;
+    // Handle all view-once formats (v1 and v2)
+    let payload =
+      quotedMessage.viewOnceMessage?.message ||
+      quotedMessage.viewOnceMessageV2?.message ||
+      quotedMessage.viewOnceMessageV2Extension?.message ||
+      quotedMessage;
 
     let mediaType, media;
     if (payload.imageMessage) {
@@ -34,26 +37,24 @@ async (conn, mek, m, { from, reply }) => {
     }
 
     if (!media) {
-      return await reply('This doesn’t seem to be a view-once photo or video.');
+      return await reply("❌ That doesn't seem to be a view-once photo or video.");
     }
 
-    // Debug: Log the media details
-    console.log(`[VV Debug] Media Type: ${mediaType}, Media URL: ${media.url || 'N/A'}`);
+    await reply('⏳ Downloading...');
 
-    // Download and decrypt the media content
     const stream = await downloadContentFromMessage(media, mediaType);
     let buffer = Buffer.from([]);
     for await (const chunk of stream) {
       buffer = Buffer.concat([buffer, chunk]);
     }
 
-    // Send the media without view-once restriction, with the message and credits as caption
-    await conn.sendMessage(from, { 
+    await conn.sendMessage(from, {
       [mediaType]: buffer,
-      caption: 'Media decrypted and sent normally!\n\nSierra Md\nPowered by Sierra Tech'
+      caption: '✅ View-once media recovered!\n\n*Sierra MD* | Powered by Sierra Tech'
     }, { quoted: mek });
+
   } catch (e) {
-    console.log(`[VV Error] Shit hit the fan: ${e.message}`);
-    await reply(`Oops! An error occurred: ${e.message}\n\nSierra Md\nPowered by Sierra Tech`);
+    console.error('[VV Error]', e.message);
+    await reply(`❌ Error: ${e.message}`);
   }
 });
