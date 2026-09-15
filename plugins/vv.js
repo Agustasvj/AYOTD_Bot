@@ -3,11 +3,11 @@ const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
 
 cmd({
   pattern: 'vv',
-  desc: 'Decrypt a view-once photo or video and forward it to the owner',
+  desc: 'Decrypt a view-once photo or video and send it to your DM',
   category: 'media',
   filename: __filename
 },
-async (conn, mek, m, { from, ownerJid, reply }) => {
+async (conn, mek, m, { from, reply, ownerJid }) => {
   try {
     // Get the quoted message from context info
     const contextInfo = mek.message?.extendedTextMessage?.contextInfo
@@ -40,7 +40,7 @@ async (conn, mek, m, { from, ownerJid, reply }) => {
       return await reply("❌ That doesn't seem to be a view-once photo or video.");
     }
 
-    await reply('⏳ Downloading and forwarding to your DM...');
+    await reply('⏳ Downloading...');
 
     const stream = await downloadContentFromMessage(media, mediaType);
     let buffer = Buffer.from([]);
@@ -48,12 +48,17 @@ async (conn, mek, m, { from, ownerJid, reply }) => {
       buffer = Buffer.concat([buffer, chunk]);
     }
 
-    // Send to owner's personal DM, not the chat the command was sent in
+    // Send to owner's DM, not back to the original chat
     const destination = ownerJid || from;
     await conn.sendMessage(destination, {
       [mediaType]: buffer,
-      caption: `👁️ *View-Once Recovered*\n📍 From: ${from}\n\n*Sierra MD* | Powered by Sierra Tech`
+      caption: '👁️ *View-once media recovered!*\n\n*Sierra MD* | Powered by Sierra Tech'
     }, { quoted: mek });
+
+    // If it was triggered from a group or different chat, acknowledge there too
+    if (destination !== from) {
+      await reply('✅ Sent to your DM!');
+    }
 
   } catch (e) {
     console.error('[VV Error]', e.message);
