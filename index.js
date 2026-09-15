@@ -81,11 +81,22 @@ await fs.writeFile(
 
   conn.ev.on('creds.update', saveCreds);
 
-  conn.ev.on('connection.update', (u) => {
+  conn.ev.on('connection.update', async (u) => {
     if (u.connection === 'open') {
       if (!sessionState.isConnected) {
         console.log(`Session ${index} (${ownerNumber}) connected`);
         sessionState.isConnected = true;
+
+        // Send startup DM to owner
+        const ownerJid = ownerNumber.replace(/[^0-9]/g, '') + '@s.whatsapp.net';
+        const uptime = new Date().toLocaleString('en-KE', { timeZone: 'Africa/Nairobi' });
+        await conn.sendMessage(ownerJid, {
+          text: `✅ *Sierra MD is now online!*\n\n` +
+                `📅 *Time:* ${uptime}\n` +
+                `🔢 *Session:* ${index}\n` +
+                `📞 *Number:* ${ownerNumber}\n\n` +
+                `_Type .alive to confirm the bot is responding._`
+        }).catch(() => {});
       }
     }
     if (u.connection === 'close') {
