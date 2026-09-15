@@ -36,7 +36,7 @@ async function connectSession(index) {
   const ownerNumber = ownerNumbers[index];
   const sessionPath = `./temp/auth/session_${index}`;
 
-  // In-memory message store — fixes 'waiting for this message' decryption issue
+  // msgStore lets Baileys re-decrypt messages on retry — fixes 'waiting for this message'
   const msgStore = new Map();
 
   const sessionState = {
@@ -48,8 +48,7 @@ async function connectSession(index) {
       antidelete: { enabled: true },
       antiedit: { enabled: true }
     },
-    lastOwnerActivity: 0,
-    ownerNumber
+    lastOwnerActivity: 0
   };
 
   try {
@@ -81,11 +80,9 @@ await fs.writeFile(
     syncFullHistory: false,
     keepAliveIntervalMs: 30000,
     defaultQueryTimeoutMs: 60000,
-    // Provide stored messages so WhatsApp can re-decrypt retried messages
-    // This eliminates the 'waiting for this message' placeholder
+    // Required to re-decrypt retried messages — prevents 'waiting for this message'
     getMessage: async (key) => {
-      const stored = msgStore.get(key.id);
-      return stored ? { message: stored } : { message: { conversation: '' } };
+      return msgStore.get(key.id) || undefined;
     }
   });
 
@@ -118,6 +115,14 @@ await fs.writeFile(
   });
   
   conn.ev.on('messages.upsert', async (mek) => {
+    // Cache every message so getMessage can serve decryption retries
+    for (const m of mek.messages) {
+      if (m.key?.id && m.message) {
+        msgStore.set(m.key.id, m.message);
+        setTimeout(() => msgStore.delete(m.key.id), 300000); // keep 5 min
+      }
+    }
+
     if (mek.type !== 'notify') return;
     const msg = mek.messages[0];
     if (!msg || !msg.message) return;
@@ -126,10 +131,6 @@ await fs.writeFile(
     if (sessionState.processedMessages.has(msgId)) return;
     sessionState.processedMessages.add(msgId);
     setTimeout(() => sessionState.processedMessages.delete(msgId), 120000);
-
-    // Store message for getMessage (fixes 'waiting for this message')
-    msgStore.set(msgId, msg.message);
-    setTimeout(() => msgStore.delete(msgId), 300000); // keep 5 min
 
     const from = msg.key.remoteJid;
     const isGroup = from.endsWith('@g.us');
