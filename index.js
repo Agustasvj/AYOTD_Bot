@@ -82,9 +82,13 @@ await fs.writeFile(
 
   conn.ev.on('connection.update', (u) => {
     if (u.connection === 'open') {
-      console.log(`Session ${index} (${ownerNumber}) connected`);
+      if (!sessionState.isConnected) {
+        console.log(`Session ${index} (${ownerNumber}) connected`);
+        sessionState.isConnected = true;
+      }
     }
     if (u.connection === 'close') {
+      sessionState.isConnected = false;
       if (u.lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut) {
         setTimeout(() => connectSession(index), 2000);
       }
