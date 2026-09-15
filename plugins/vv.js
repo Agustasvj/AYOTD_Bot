@@ -40,8 +40,6 @@ async (conn, mek, m, { from, reply, ownerJid }) => {
       return await reply("❌ That doesn't seem to be a view-once photo or video.");
     }
 
-    await reply('⏳ Downloading...');
-
     const stream = await downloadContentFromMessage(media, mediaType);
     let buffer = Buffer.from([]);
     for await (const chunk of stream) {
@@ -57,7 +55,6 @@ async (conn, mek, m, { from, reply, ownerJid }) => {
 
     // If it was triggered from a group or different chat, acknowledge there too
     if (destination !== from) {
-      await reply('✅ Sent to your DM!');
     }
 
   } catch (e) {
