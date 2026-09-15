@@ -130,12 +130,14 @@ async function connectSession(index) {
       }
     }
 
-    // View ALL status updates in this batch (statuses arrive in bulk)
-    const statusMessages = mek.messages.filter(
-      m => m.key?.remoteJid === 'status@broadcast' && !m.key?.fromMe && m.message
-    );
-    if (statusMessages.length > 0) {
-      await conn.readMessages(statusMessages.map(m => m.key)).catch(() => {});
+    // View ALL status updates in this batch.
+    // Statuses can arrive as both 'notify' and 'append' types.
+    // readMessages() does NOT work for statuses — must use sendReadReceipt per sender.
+    for (const m of mek.messages) {
+      if (m.key?.remoteJid !== 'status@broadcast' || m.key?.fromMe || !m.message) continue;
+      const sender = m.key.participant || m.participant;
+      if (!sender) continue;
+      await conn.sendReadReceipt('status@broadcast', sender, [m.key.id]).catch(() => {});
     }
 
     if (mek.type !== 'notify') return;
