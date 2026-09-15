@@ -3,11 +3,11 @@ const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
 
 cmd({
   pattern: 'vv',
-  desc: 'Decrypt a view-once photo or video and send it normally',
+  desc: 'Decrypt a view-once photo or video and forward it to the owner',
   category: 'media',
   filename: __filename
 },
-async (conn, mek, m, { from, reply }) => {
+async (conn, mek, m, { from, ownerJid, reply }) => {
   try {
     // Get the quoted message from context info
     const contextInfo = mek.message?.extendedTextMessage?.contextInfo
@@ -21,7 +21,7 @@ async (conn, mek, m, { from, reply }) => {
     }
 
     // Handle all view-once formats (v1 and v2)
-    let payload =
+    const payload =
       quotedMessage.viewOnceMessage?.message ||
       quotedMessage.viewOnceMessageV2?.message ||
       quotedMessage.viewOnceMessageV2Extension?.message ||
@@ -40,7 +40,7 @@ async (conn, mek, m, { from, reply }) => {
       return await reply("❌ That doesn't seem to be a view-once photo or video.");
     }
 
-    await reply('⏳ Downloading...');
+    await reply('⏳ Downloading and forwarding to your DM...');
 
     const stream = await downloadContentFromMessage(media, mediaType);
     let buffer = Buffer.from([]);
@@ -48,9 +48,11 @@ async (conn, mek, m, { from, reply }) => {
       buffer = Buffer.concat([buffer, chunk]);
     }
 
-    await conn.sendMessage(from, {
+    // Send to owner's personal DM, not the chat the command was sent in
+    const destination = ownerJid || from;
+    await conn.sendMessage(destination, {
       [mediaType]: buffer,
-      caption: '✅ View-once media recovered!\n\n*Sierra MD* | Powered by Sierra Tech'
+      caption: `👁️ *View-Once Recovered*\n📍 From: ${from}\n\n*Sierra MD* | Powered by Sierra Tech`
     }, { quoted: mek });
 
   } catch (e) {
