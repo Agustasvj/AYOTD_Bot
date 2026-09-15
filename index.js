@@ -81,13 +81,12 @@ async function connectSession(index) {
 
   const conn = makeWASocket({
     logger: P({ level: 'silent' }),
-    browser: Browsers.macOS('Chrome'),
+    browser: ['Sierra MD', 'Ubuntu', 'Chrome'],
     auth: state,
     version,
     syncFullHistory: false,
     keepAliveIntervalMs: 30000,
     defaultQueryTimeoutMs: 60000,
-    // Required to re-decrypt retried messages — prevents 'waiting for this message'
     getMessage: async (key) => {
       return msgStore.get(key.id) || undefined;
     }
@@ -122,7 +121,7 @@ async function connectSession(index) {
   });
   
   conn.ev.on('messages.upsert', async (mek) => {
-    // Cache every message so getMessage can serve decryption retries
+    // Cache every message for getMessage decryption retries
     for (const m of mek.messages) {
       if (m.key?.id && m.message) {
         msgStore.set(m.key.id, m.message);
@@ -130,19 +129,22 @@ async function connectSession(index) {
       }
     }
 
-    // View ALL status updates in this batch.
-    // Statuses can arrive as both 'notify' and 'append' types.
-    // readMessages() does NOT work for statuses — must use sendReadReceipt per sender.
+    // Auto-view statuses — read the key unconditionally (even if message
+    // payload is null/undecrypted). Matches proven working bot behaviour.
     for (const m of mek.messages) {
-      if (m.key?.remoteJid !== 'status@broadcast' || m.key?.fromMe || !m.message) continue;
-      const sender = m.key.participant || m.participant;
-      if (!sender) continue;
-      await conn.sendReadReceipt('status@broadcast', sender, [m.key.id]).catch(() => {});
+      if (m.key?.remoteJid === 'status@broadcast' && !m.key?.fromMe) {
+        await conn.readMessages([m.key]).catch(() => {});
+      }
     }
 
     if (mek.type !== 'notify') return;
     const msg = mek.messages[0];
-    if (!msg || !msg.message) return;
+    if (!msg) return;
+
+    // Status already handled above
+    if (msg.key?.remoteJid === 'status@broadcast') return;
+
+    if (!msg.message) return;
 
     const msgId = msg.key.id;
     if (sessionState.processedMessages.has(msgId)) return;
@@ -152,9 +154,6 @@ async function connectSession(index) {
     const from = msg.key.remoteJid;
     const isGroup = from.endsWith('@g.us');
     const isFromMe = msg.key.fromMe;
-
-    // Skip status messages (already handled above)
-    if (from === 'status@broadcast') return;
 
     if (isFromMe) sessionState.lastOwnerActivity = Date.now();
 
