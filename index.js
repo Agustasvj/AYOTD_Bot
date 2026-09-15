@@ -35,6 +35,18 @@ async function connectSession(index) {
   const ownerNumber = ownerNumbers[index];
   const sessionPath = `./temp/auth/session_${index}`;
 
+  const sessionState = {
+    processedMessages: new Set(),
+    processedUpdates: new Set(),
+    recentMessages: new Map(),
+    recentMedia: new Map(),
+    ANTI: {
+      antidelete: { enabled: true },
+      antiedit: { enabled: true }
+    },
+    lastOwnerActivity: 0
+  };
+
   try {
     await fs.mkdir(sessionPath, { recursive: true });
   } catch (err) {
