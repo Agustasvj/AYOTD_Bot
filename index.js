@@ -36,6 +36,9 @@ async function connectSession(index) {
   const ownerNumber = ownerNumbers[index];
   const sessionPath = `./temp/auth/session_${index}`;
 
+  // In-memory message store — fixes 'waiting for this message' decryption issue
+  const msgStore = new Map();
+
   const sessionState = {
     processedMessages: new Set(),
     processedUpdates: new Set(),
@@ -45,7 +48,8 @@ async function connectSession(index) {
       antidelete: { enabled: true },
       antiedit: { enabled: true }
     },
-    lastOwnerActivity: 0
+    lastOwnerActivity: 0,
+    ownerNumber
   };
 
   try {
@@ -76,7 +80,13 @@ await fs.writeFile(
     version,
     syncFullHistory: false,
     keepAliveIntervalMs: 30000,
-    defaultQueryTimeoutMs: 60000
+    defaultQueryTimeoutMs: 60000,
+    // Provide stored messages so WhatsApp can re-decrypt retried messages
+    // This eliminates the 'waiting for this message' placeholder
+    getMessage: async (key) => {
+      const stored = msgStore.get(key.id);
+      return stored ? { message: stored } : { message: { conversation: '' } };
+    }
   });
 
   conn.ev.on('creds.update', saveCreds);
@@ -116,6 +126,10 @@ await fs.writeFile(
     if (sessionState.processedMessages.has(msgId)) return;
     sessionState.processedMessages.add(msgId);
     setTimeout(() => sessionState.processedMessages.delete(msgId), 120000);
+
+    // Store message for getMessage (fixes 'waiting for this message')
+    msgStore.set(msgId, msg.message);
+    setTimeout(() => msgStore.delete(msgId), 300000); // keep 5 min
 
     const from = msg.key.remoteJid;
     const isGroup = from.endsWith('@g.us');
@@ -169,6 +183,7 @@ await fs.writeFile(
     );
 
     if (matchedCmd) {
+      const ownerJid = ownerNumber.replace(/[^0-9]/g, '') + '@s.whatsapp.net';
       await matchedCmd.function(conn, msg, msg, {
         from,
         body: text,
@@ -178,6 +193,7 @@ await fs.writeFile(
         quoted: msg,
         isGroup,
         ownerNumber,
+        ownerJid,
         sessionState
       });
     }
