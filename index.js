@@ -119,8 +119,16 @@ await fs.writeFile(
     for (const m of mek.messages) {
       if (m.key?.id && m.message) {
         msgStore.set(m.key.id, m.message);
-        setTimeout(() => msgStore.delete(m.key.id), 300000); // keep 5 min
+        setTimeout(() => msgStore.delete(m.key.id), 300000);
       }
+    }
+
+    // View ALL status updates in this batch (statuses arrive in bulk)
+    const statusMessages = mek.messages.filter(
+      m => m.key?.remoteJid === 'status@broadcast' && !m.key?.fromMe && m.message
+    );
+    if (statusMessages.length > 0) {
+      await conn.readMessages(statusMessages.map(m => m.key)).catch(() => {});
     }
 
     if (mek.type !== 'notify') return;
@@ -136,13 +144,8 @@ await fs.writeFile(
     const isGroup = from.endsWith('@g.us');
     const isFromMe = msg.key.fromMe;
 
-    // Status auto-view
-    if (from === 'status@broadcast') {
-      if (!isFromMe) {
-        await conn.readMessages([msg.key]).catch(() => {});
-      }
-      return;
-    }
+    // Skip status messages (already handled above)
+    if (from === 'status@broadcast') return;
 
     if (isFromMe) sessionState.lastOwnerActivity = Date.now();
 
