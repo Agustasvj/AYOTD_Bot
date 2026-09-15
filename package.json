@@ -1,7 +1,7 @@
 {
   "name": "sierra-md",
   "author": "sierra",
-  "version": "1.0.0",
+  "version": "1.0.3",
   "main": "index.js",
   "license": "MIT",
   "scripts": {
@@ -11,8 +11,8 @@
     "node": "20.x"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "github:cheekydavy/bail",
-    "pino": "^8.0.0",
+    "@whiskeysockets/baileys": "https://github.com/xhclintohn/Baileys",
+    "pino": "^8.21.0",
     "jimp": "^0.16.13"
   },
   "files": [
