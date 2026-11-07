@@ -4,7 +4,8 @@ const {
   DisconnectReason,
   fetchLatestWaWebVersion,
   Browsers,
-  downloadContentFromMessage
+  downloadContentFromMessage,
+  normalizeMessageContent
 } = require('@whiskeysockets/baileys');
 const fs = require('fs').promises;
 const http = require('http');
@@ -121,88 +122,116 @@ async function connectSession(index) {
   });
   
   conn.ev.on('messages.upsert', async (mek) => {
-    // Process ALL messages in the batch for status viewing first
-    // (statuses can arrive as any type — 'notify', 'append', etc.)
-    for (const m of mek.messages) {
-      // Cache for decryption retries
-      if (m.key?.id && m.message) {
-        msgStore.set(m.key.id, m.message);
-        setTimeout(() => msgStore.delete(m.key.id), 300000);
+    // Status updates may arrive in notify or append batches.
+    for (const incoming of mek.messages || []) {
+      if (incoming.key?.id && incoming.message) {
+        msgStore.set(incoming.key.id, incoming.message);
+        setTimeout(() => msgStore.delete(incoming.key.id), 300000);
       }
-      // Auto-view status — exactly like the reference bot, no guards
-      if (m.key?.remoteJid === 'status@broadcast' && !m.key?.fromMe) {
-        try { await conn.readMessages([m.key]); } catch (_) {}
-      }
-    }
 
-    // Only handle commands on notify events
-    if (mek.type !== 'notify') return;
-    const msg = mek.messages[0];
-    if (!msg || msg.key?.remoteJid === 'status@broadcast') return;
-    if (!msg.message) return;
-
-    const msgId = msg.key.id;
-    if (sessionState.processedMessages.has(msgId)) return;
-    sessionState.processedMessages.add(msgId);
-    setTimeout(() => sessionState.processedMessages.delete(msgId), 120000);
-
-    const from = msg.key.remoteJid;
-    const isGroup = from.endsWith('@g.us');
-    const isFromMe = msg.key.fromMe;
-
-    if (isFromMe) sessionState.lastOwnerActivity = Date.now();
-
-    const body =
-      msg.message.conversation ||
-      msg.message.extendedTextMessage?.text ||
-      msg.message.imageMessage?.caption ||
-      msg.message.videoMessage?.caption ||
-      '';
-    const text = body.trim();
-
-    // Cache for anti-delete/edit (DMs only)
-    if (!isGroup) {
-      sessionState.recentMessages.set(msgId, { from, content: text, ts: Date.now() });
-
-      if (sessionState.ANTI.antidelete.enabled && (msg.message.imageMessage || msg.message.videoMessage)) {
-        const type = msg.message.imageMessage ? 'image' : 'video';
-        const node = msg.message.imageMessage || msg.message.videoMessage;
+      if (incoming.key?.remoteJid === 'status@broadcast' && !incoming.key?.fromMe) {
         try {
-          const stream = await downloadContentFromMessage(node, type);
-          let buffer = Buffer.from([]);
-          for await (const chunk of stream) buffer = Buffer.concat([buffer, chunk]);
-          sessionState.recentMedia.set(msgId, { type, buffer, caption: node.caption || '' });
-        } catch {}
+          await conn.readMessages([incoming.key]);
+          console.log('[STATUS] Session ' + index + ': viewed status ' + (incoming.key.id || '(no id)'));
+        } catch (err) {
+          console.error('[STATUS] Session ' + index + ': read receipt failed:', err?.message || err);
+        }
       }
     }
 
-    // ────────────────────────────────────────────────
-    //                    COMMANDS
-    // ────────────────────────────────────────────────
-    if (!text.startsWith('.')) return;
+    if (!['notify', 'append'].includes(mek.type)) return;
 
-    const args = text.slice(1).trim().split(/\s+/);
-    const cmdName = args.shift().toLowerCase();
-    const replyFn = (txt) => sms(conn, from, txt, msg).catch(() => {});
+    for (const rawMsg of mek.messages || []) {
+      if (!rawMsg?.message || !rawMsg.key?.remoteJid ||
+          rawMsg.key.remoteJid === 'status@broadcast') continue;
 
-    const matchedCmd = commands.find(
-      c => c.pattern === cmdName || (c.alias && c.alias.includes(cmdName))
-    );
+      const msgId = rawMsg.key.id;
+      if (!msgId || sessionState.processedMessages.has(msgId)) continue;
 
-    if (matchedCmd) {
-      const ownerJid = ownerNumber.replace(/[^0-9]/g, '') + '@s.whatsapp.net';
-      await matchedCmd.function(conn, msg, msg, {
-        from,
-        body: text,
-        args,
-        command: cmdName,
-        reply: replyFn,
-        quoted: msg,
-        isGroup,
-        ownerNumber,
-        ownerJid,
-        sessionState
+      const normalized = normalizeMessageContent(rawMsg.message) || rawMsg.message;
+      const msg = { ...rawMsg, message: normalized };
+      const from = msg.key.remoteJid;
+      const isGroup = from.endsWith('@g.us');
+      const isFromMe = Boolean(msg.key.fromMe);
+
+      // Avoid replaying old history as commands.
+      const timestamp = Number(msg.messageTimestamp || 0);
+      if (mek.type === 'append' && timestamp &&
+          (Date.now() / 1000 - timestamp) > 300) continue;
+
+      sessionState.processedMessages.add(msgId);
+      setTimeout(() => sessionState.processedMessages.delete(msgId), 120000);
+
+      if (isFromMe) sessionState.lastOwnerActivity = Date.now();
+
+      const body =
+        normalized.conversation ||
+        normalized.extendedTextMessage?.text ||
+        normalized.imageMessage?.caption ||
+        normalized.videoMessage?.caption ||
+        normalized.documentMessage?.caption ||
+        '';
+      const text = String(body).trim();
+
+      if (!isGroup) {
+        sessionState.recentMessages.set(msgId, { from, content: text, ts: Date.now() });
+
+        if (sessionState.ANTI.antidelete.enabled &&
+            (normalized.imageMessage || normalized.videoMessage)) {
+          const type = normalized.imageMessage ? 'image' : 'video';
+          const node = normalized.imageMessage || normalized.videoMessage;
+          try {
+            const stream = await downloadContentFromMessage(node, type);
+            let buffer = Buffer.from([]);
+            for await (const chunk of stream) buffer = Buffer.concat([buffer, chunk]);
+            sessionState.recentMedia.set(msgId, { type, buffer, caption: node.caption || '' });
+          } catch (err) {
+            console.error('[ANTI-DELETE] Session ' + index + ': media cache failed:', err?.message || err);
+          }
+        }
+      }
+
+      const prefix = config.PREFIX || '.';
+      if (!text.startsWith(prefix)) continue;
+
+      const args = text.slice(prefix.length).trim().split(/\s+/);
+      const cmdName = (args.shift() || '').toLowerCase();
+      if (!cmdName) continue;
+
+      const replyFn = (txt) => sms(conn, from, txt, msg).catch(err => {
+        console.error('[COMMAND] Session ' + index + ': reply failed:', err?.message || err);
       });
+
+      const matchedCmd = commands.find(
+        c => c.pattern === cmdName || (c.alias && c.alias.includes(cmdName))
+      );
+
+      if (!matchedCmd) {
+        console.log('[COMMAND] Session ' + index + ': no command matched "' + cmdName + '"');
+        continue;
+      }
+
+      const ownerJid = ownerNumber.replace(/[^0-9]/g, '') + '@s.whatsapp.net';
+      const senderJid = isGroup ? (msg.key.participant || '') : from;
+      const ownerDigits = ownerNumber.replace(/[^0-9]/g, '');
+      const isOwner = isFromMe || senderJid === ownerJid ||
+        senderJid.split('@')[0].split(':')[0] === ownerDigits;
+
+      if (matchedCmd.restrictToOwner && !isOwner) {
+        await replyFn('⛔ This command is restricted to the bot owner.');
+        continue;
+      }
+
+      console.log('[COMMAND] Session ' + index + ': executing "' + cmdName + '" from ' + senderJid);
+      try {
+        await matchedCmd.function(conn, msg, msg, {
+          from, body: text, args, command: cmdName, reply: replyFn,
+          quoted: msg, isGroup, ownerNumber, ownerJid, sessionState
+        });
+      } catch (err) {
+        console.error('[COMMAND] Session ' + index + ': "' + cmdName + '" failed:', err?.stack || err);
+        await replyFn('❌ Command failed: ' + (err?.message || 'unknown error'));
+      }
     }
   });
 
