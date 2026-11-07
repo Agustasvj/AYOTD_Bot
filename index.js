@@ -5,7 +5,8 @@ const {
   fetchLatestWaWebVersion,
   Browsers,
   downloadContentFromMessage,
-  normalizeMessageContent
+  normalizeMessageContent,
+  BufferJSON
 } = require('@whiskeysockets/baileys');
 const fs = require('fs').promises;
 const http = require('http');
@@ -58,23 +59,64 @@ async function connectSession(index) {
     if (err.code !== 'EEXIST') throw err;
   }
 
-  // Only seed creds.json on first run — after that Baileys manages it.
-  // Overwriting on every restart wipes Signal pre-keys and causes
-  // "Waiting for this message" decryption failures.
+  // Import a complete Baileys auth export once. A valid session consists of
+  // BOTH creds and Signal keys; creds-only imports can connect but cannot
+  // decrypt messages addressed to missing Signal sessions/pre-keys.
   const credsPath = `${sessionPath}/creds.json`;
-  let credsFileExists = false;
-  try {
-    await fs.access(credsPath);
-    credsFileExists = true;
-  } catch { /* file doesn't exist yet */ }
+  const reviveAuthBuffers = (key, value) => {
+    if (value?.type === 'Buffer' && Array.isArray(value.data)) {
+      return Buffer.from(value.data);
+    }
+    return BufferJSON.reviver(key, value);
+  };
 
-  if (!credsFileExists) {
-    const decoded = JSON.parse(Buffer.from(sessionId, 'base64').toString('utf-8'));
-    const creds = decoded.creds ? decoded.creds : decoded;
-    await fs.writeFile(credsPath, JSON.stringify(creds, null, 2));
-    console.log(`Session ${index}: wrote initial creds.json`);
+  let decodedSession;
+  try {
+    decodedSession = JSON.parse(
+      Buffer.from(sessionId, 'base64').toString('utf-8'),
+      reviveAuthBuffers
+    );
+  } catch (err) {
+    throw new Error(`Session ${index}: SESSION_IDS entry is not valid base64-encoded Baileys JSON: ${err.message}`);
+  }
+
+  const importedCreds = decodedSession?.creds || decodedSession;
+  const importedKeys = decodedSession?.keys || decodedSession?.authState?.keys || {};
+  const hasCredsFile = await fs.access(credsPath).then(() => true).catch(() => false);
+
+  if (!hasCredsFile) {
+    await fs.writeFile(credsPath, JSON.stringify(importedCreds, BufferJSON.replacer, 2));
+    console.log(`Session ${index}: imported initial credentials`);
   } else {
-    console.log(`Session ${index}: using existing auth state`);
+    // Migrate legacy JSON.stringify(Buffer) records to Baileys BufferJSON format.
+    // This is safe: it preserves the existing live credentials and only normalizes serialization.
+    const existingCreds = JSON.parse(await fs.readFile(credsPath, 'utf-8'), reviveAuthBuffers);
+    await fs.writeFile(credsPath, JSON.stringify(existingCreds, BufferJSON.replacer, 2));
+    console.log(`Session ${index}: existing credentials preserved and serialization normalized`);
+  }
+
+  // useMultiFileAuthState stores each Signal key record as <type>-<id>.json.
+  // Restore exported records only where a local record does not already exist.
+  let restoredKeyCount = 0;
+  for (const [type, records] of Object.entries(importedKeys || {})) {
+    if (!records || typeof records !== 'object' || Array.isArray(records)) continue;
+    for (const [id, value] of Object.entries(records)) {
+      if (!/^[a-zA-Z0-9_.:-]+$/.test(type) || !/^[a-zA-Z0-9_.:-]+$/.test(id)) continue;
+      const keyFileName = `${type}-${id}.json`.replace(/\//g, '__').replace(/:/g, '-');
+      const keyPath = `${sessionPath}/${keyFileName}`;
+      const exists = await fs.access(keyPath).then(() => true).catch(() => false);
+      if (exists || value === undefined || value === null) continue;
+      await fs.writeFile(keyPath, JSON.stringify(value, BufferJSON.replacer));
+      restoredKeyCount++;
+    }
+  }
+
+  const authFiles = await fs.readdir(sessionPath);
+  const localKeyFileCount = authFiles.filter(name => name !== 'creds.json' && name.endsWith('.json')).length;
+  if (localKeyFileCount === 0 && restoredKeyCount === 0) {
+    console.error(`Session ${index}: WARNING — no Signal key files found in the imported session. A creds-only session cannot recover missing Signal keys; generate a fresh linked-device session that exports creds AND keys.`);
+  } else {
+    console.log(`Session ${index}: Signal key files present (${localKeyFileCount}); restored ${restoredKeyCount} from SESSION_IDS`);
   }
 
   const { state, saveCreds } = await useMultiFileAuthState(sessionPath);
