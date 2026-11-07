@@ -63,11 +63,18 @@ async function connectSession(index) {
   // BOTH creds and Signal keys; creds-only imports can connect but cannot
   // decrypt messages addressed to missing Signal sessions/pre-keys.
   const credsPath = `${sessionPath}/creds.json`;
+  const reviveAuthBuffers = (key, value) => {
+    if (value?.type === 'Buffer' && Array.isArray(value.data)) {
+      return Buffer.from(value.data);
+    }
+    return BufferJSON.reviver(key, value);
+  };
+
   let decodedSession;
   try {
     decodedSession = JSON.parse(
       Buffer.from(sessionId, 'base64').toString('utf-8'),
-      BufferJSON.reviver
+      reviveAuthBuffers
     );
   } catch (err) {
     throw new Error(`Session ${index}: SESSION_IDS entry is not valid base64-encoded Baileys JSON: ${err.message}`);
@@ -81,7 +88,11 @@ async function connectSession(index) {
     await fs.writeFile(credsPath, JSON.stringify(importedCreds, BufferJSON.replacer, 2));
     console.log(`Session ${index}: imported initial credentials`);
   } else {
-    console.log(`Session ${index}: existing credentials found; preserving them`);
+    // Migrate legacy JSON.stringify(Buffer) records to Baileys BufferJSON format.
+    // This is safe: it preserves the existing live credentials and only normalizes serialization.
+    const existingCreds = JSON.parse(await fs.readFile(credsPath, 'utf-8'), reviveAuthBuffers);
+    await fs.writeFile(credsPath, JSON.stringify(existingCreds, BufferJSON.replacer, 2));
+    console.log(`Session ${index}: existing credentials preserved and serialization normalized`);
   }
 
   // useMultiFileAuthState stores each Signal key record as <type>-<id>.json.
