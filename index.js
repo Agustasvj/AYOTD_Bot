@@ -91,7 +91,8 @@ async function connectSession(index) {
     if (!records || typeof records !== 'object' || Array.isArray(records)) continue;
     for (const [id, value] of Object.entries(records)) {
       if (!/^[a-zA-Z0-9_.:-]+$/.test(type) || !/^[a-zA-Z0-9_.:-]+$/.test(id)) continue;
-      const keyPath = `${sessionPath}/${type}-${id}.json`;
+      const keyFileName = `${type}-${id}.json`.replace(/\\//g, '__').replace(/:/g, '-');
+      const keyPath = `${sessionPath}/${keyFileName}`;
       const exists = await fs.access(keyPath).then(() => true).catch(() => false);
       if (exists || value === undefined || value === null) continue;
       await fs.writeFile(keyPath, JSON.stringify(value, BufferJSON.replacer));
