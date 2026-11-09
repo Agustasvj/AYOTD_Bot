@@ -24,6 +24,18 @@ require('./plugins/anti');
 require('./plugins/sticker');
 require('./plugins/menu');
 
+// Resolve command names and aliases in O(1) during message handling.
+const commandMap = new Map();
+for (const command of commands) {
+  if (command.pattern && !commandMap.has(command.pattern)) commandMap.set(command.pattern, command);
+  if (Array.isArray(command.alias)) {
+    for (const alias of command.alias) {
+      if (alias && !commandMap.has(alias)) commandMap.set(alias, command);
+    }
+  }
+}
+
+
 // Parse ENV for Multi-Session
 const sessionIds = process.env.SESSION_IDS ? process.env.SESSION_IDS.split(',').map(s => s.trim()) : [];
 const ownerNumbers = process.env.OWNER_NUMBERS ? process.env.OWNER_NUMBERS.split(',').map(n => n.trim()) : [];
@@ -245,9 +257,7 @@ async function connectSession(index) {
         console.error('[COMMAND] Session ' + index + ': reply failed:', err?.message || err);
       });
 
-      const matchedCmd = commands.find(
-        c => c.pattern === cmdName || (c.alias && c.alias.includes(cmdName))
-      );
+      const matchedCmd = commandMap.get(cmdName);
 
       if (!matchedCmd) {
         console.log('[COMMAND] Session ' + index + ': no command matched "' + cmdName + '"');
