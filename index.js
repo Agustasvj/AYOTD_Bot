@@ -22,6 +22,7 @@ require('./plugins/vv');
 require('./plugins/alive');
 require('./plugins/anti');
 require('./plugins/sticker');
+require('./plugins/menu');
 
 // Parse ENV for Multi-Session
 const sessionIds = process.env.SESSION_IDS ? process.env.SESSION_IDS.split(',').map(s => s.trim()) : [];
