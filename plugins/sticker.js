@@ -4,107 +4,111 @@ const { Sticker, StickerTypes } = require('wa-sticker-formatter');
 const fluentFfmpeg = require('fluent-ffmpeg');
 const ffmpegStatic = require('ffmpeg-static');
 const fs = require('fs').promises;
+const os = require('os');
 const path = require('path');
 
-fluentFfmpeg.setFfmpegPath(ffmpegStatic);
+if (ffmpegStatic) fluentFfmpeg.setFfmpegPath(ffmpegStatic);
+
+const MAX_MEDIA_BYTES = 20 * 1024 * 1024;
+const MAX_VIDEO_SECONDS = 10;
+
+function findMedia(message) {
+  if (!message) return null;
+  if (message.imageMessage) return { type: 'image', content: message.imageMessage };
+  if (message.videoMessage) return { type: 'video', content: message.videoMessage };
+  return null;
+}
+
+async function downloadMedia(content, type) {
+  const stream = await downloadContentFromMessage(content, type);
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of stream) {
+    total += chunk.length;
+    if (total > MAX_MEDIA_BYTES) throw new Error('Media is too large. Please use a file under 20 MB.');
+    chunks.push(chunk);
+  }
+  if (!total) throw new Error('The media download was empty.');
+  return Buffer.concat(chunks, total);
+}
+
+function makeSticker(buffer) {
+  return new Sticker(buffer, {
+    pack: 'Sierra MD',
+    author: 'Powered by Sierra Tech',
+    type: StickerTypes.FULL,
+    categories: ['🤖', '💖'],
+    quality: 80,
+  }).toMessage();
+}
 
 cmd({
   pattern: 'sticker',
   alias: ['s', 'stick'],
-  desc: 'Convert photo or short video/GIF to sticker (caption .sticker OR reply)',
+  desc: 'Convert an image or short video/GIF into a sticker',
   category: 'media',
   filename: __filename
 },
-async (conn, mek, m, { from, quoted, reply }) => {
+async (conn, mek, m, { from, reply }) => {
+  let tempDir;
   try {
-    let mediaType = null;
-    let messageContent = null;
+    const message = mek?.message || {};
+    const context =
+      message.extendedTextMessage?.contextInfo ||
+      message.imageMessage?.contextInfo ||
+      message.videoMessage?.contextInfo ||
+      message.documentMessage?.contextInfo;
 
-    // Check quoted/replied message first, then the message itself
-    if (quoted && quoted.message) {
-      let qMsg = quoted.message;
-      if (qMsg.extendedTextMessage?.contextInfo?.quotedMessage) {
-        qMsg = qMsg.extendedTextMessage.contextInfo.quotedMessage;
-      }
-      if (qMsg.imageMessage) { mediaType = 'image'; messageContent = qMsg.imageMessage; }
-      else if (qMsg.videoMessage) { mediaType = 'video'; messageContent = qMsg.videoMessage; }
-    } else if (mek.message) {
-      if (mek.message.imageMessage) { mediaType = 'image'; messageContent = mek.message.imageMessage; }
-      else if (mek.message.videoMessage) { mediaType = 'video'; messageContent = mek.message.videoMessage; }
+    // Prefer replied-to media; fall back to media attached to the command itself.
+    const media = findMedia(context?.quotedMessage) || findMedia(message);
+    if (!media) {
+      return await reply('📌 Send an image/video/GIF with .sticker in the caption, or reply to ordinary media with .sticker.');
+    }
+    if (media.type === 'video' && media.content.seconds > MAX_VIDEO_SECONDS) {
+      return await reply('❌ Animated stickers are limited to 10 seconds. Trim the video and try again.');
     }
 
-    if (!mediaType || !messageContent) {
-      return await reply('📌 Send an image/video/GIF with caption `.sticker` OR reply to one with `.sticker`');
-    }
-
-    if (mediaType === 'video' && messageContent.seconds > 20) {
-      return await reply('❌ Video too long! Max 20 seconds for stickers.');
-    }
-
-    // Download the media
-    const stream = await downloadContentFromMessage(messageContent, mediaType);
-    let buffer = Buffer.from([]);
-    for await (const chunk of stream) buffer = Buffer.concat([buffer, chunk]);
-
+    const buffer = await downloadMedia(media.content, media.type);
     let stickerMessage;
-
-    if (mediaType === 'image') {
-      const sticker = new Sticker(buffer, {
-        pack: 'Sierra MD',
-        author: 'Powered by Sierra Tech',
-        type: StickerTypes.FULL,
-        categories: ['🤖', '💖'],
-        quality: 80,
-      });
-      stickerMessage = await sticker.toMessage();
+    if (media.type === 'image') {
+      stickerMessage = await makeSticker(buffer);
     } else {
-      // Animated sticker from video/GIF via ffmpeg
-      const tempInput = path.join('/tmp', `vid-${Date.now()}.mp4`);
-      const tempOutput = path.join('/tmp', `sticker-${Date.now()}.webp`);
-
-      await fs.writeFile(tempInput, buffer);
+      if (!ffmpegStatic) throw new Error('FFmpeg is unavailable on this host.');
+      tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sierra-sticker-'));
+      const inputPath = path.join(tempDir, 'input-media');
+      const outputPath = path.join(tempDir, 'sticker.webp');
+      await fs.writeFile(inputPath, buffer);
 
       await new Promise((resolve, reject) => {
-        fluentFfmpeg(tempInput)
+        fluentFfmpeg(inputPath)
           .inputOptions(['-fflags', '+genpts'])
           .outputOptions([
-            '-vf', 'scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2',
-            '-r', '15',
+            '-t', String(MAX_VIDEO_SECONDS),
+            '-vf', 'fps=15,scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000',
             '-loop', '0',
-            '-q:v', '25',
-            '-preset', 'veryfast',
+            '-q:v', '60',
             '-an',
             '-vsync', '0'
           ])
-          .output(tempOutput)
           .format('webp')
+          .output(outputPath)
           .on('end', resolve)
-          .on('error', (err) => {
-            console.error(`[Sticker FFmpeg Error] ${err.message}`);
-            reject(err);
-          })
+          .on('error', reject)
           .run();
       });
 
-      const stickerBuffer = await fs.readFile(tempOutput);
-      if (stickerBuffer.length < 1000) throw new Error('Empty sticker generated — video may be too short or corrupted');
-
-      const finalSticker = new Sticker(stickerBuffer, {
-        pack: 'Sierra MD',
-        author: 'Powered by Sierra Tech',
-        type: StickerTypes.FULL,
-        categories: ['🤖', '💖'],
-      });
-      stickerMessage = await finalSticker.toMessage();
-
-      await fs.unlink(tempInput).catch(() => {});
-      await fs.unlink(tempOutput).catch(() => {});
+      const stickerBuffer = await fs.readFile(outputPath);
+      if (stickerBuffer.length < 1000) {
+        throw new Error('Sticker conversion produced an empty file. Try a different video.');
+      }
+      stickerMessage = await makeSticker(stickerBuffer);
     }
 
     await conn.sendMessage(from, stickerMessage, { quoted: mek });
-
-  } catch (e) {
-    console.error('[Sticker Error]', e.message);
-    await reply(`❌ Error: ${e.message}`);
+  } catch (error) {
+    console.error('[Sticker Error]', error?.stack || error);
+    await reply('❌ Sticker creation failed: ' + (error?.message || 'unknown error'));
+  } finally {
+    if (tempDir) await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
   }
 });
