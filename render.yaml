@@ -10,20 +10,20 @@ services:
         value: 24.22.1
       - key: SUPABASE_URL
         sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
       - key: SESSION_IDS
         sync: false
       - key: OWNER_NUMBERS
-        sync: false
-      - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
       - key: APP_URL
         sync: false
       - key: DELIVERY_FEE
         value: "0"
+      - key: LOG_LEVEL
+        value: info
       - key: AUTH_DIR
         value: /var/data/whatsapp-auth
-        value: ayotd
-        value: "true"
     disk:
       name: ayotd-whatsapp-auth
       mountPath: /var/data
