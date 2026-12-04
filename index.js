@@ -53,11 +53,24 @@ async function importSessionIfNeeded(sessionPath, encodedSession) {
     throw new Error(`SESSION_IDS is not a valid base64-encoded Baileys session export: ${error.message}`);
   }
 
-  const creds = exported?.creds || exported?.authState?.creds;
-  const keys = exported?.keys || exported?.authState?.keys;
+  // Sierra pairing exports have appeared in more than one compatible shape:
+  // { creds, keys }, { authState: { creds, keys } }, and a root-level creds
+  // object with a sibling "keys" property. Accept all three.
+  const authState = exported?.authState || exported?.state || exported;
+  const keys = exported?.keys || authState?.keys || {};
+  let creds = exported?.creds || authState?.creds;
 
-  if (!creds || !keys || typeof keys !== 'object') {
-    throw new Error('The pairing website session export must contain BOTH Baileys creds and Signal keys. Generate a fresh full session export from the website.');
+  // Legacy Sierra format: credentials are the root object and keys are
+  // attached alongside them. Strip wrapper/key properties before saving creds.
+  if (!creds && exported && typeof exported === 'object') {
+    creds = { ...exported };
+    delete creds.keys;
+    delete creds.authState;
+    delete creds.state;
+  }
+
+  if (!creds || typeof creds !== 'object' || !keys || typeof keys !== 'object' || Array.isArray(keys)) {
+    throw new Error('SESSION_IDS does not contain a recognised Baileys auth export. Expected credentials plus Signal keys from the Sierra pairing website.');
   }
 
   let restoredKeyCount = 0;
