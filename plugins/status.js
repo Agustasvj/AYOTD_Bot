@@ -11,17 +11,17 @@ cmd({
 
   if (action === 'on') {
     sessionState.STATUS_ARCHIVE.enabled = true;
-    return reply('🟢 *Status archive enabled*\n📥 New statuses visible to this WhatsApp account will be forwarded to your owner DM.');
+    return reply('🟢 *Status archive enabled*\n📥 Statuses are cached privately; only deleted ones are sent to your owner DM.');
   }
 
   if (action === 'off') {
     sessionState.STATUS_ARCHIVE.enabled = false;
-    return reply('🔴 *Status archive disabled*\n📥 New statuses will no longer be archived or forwarded.');
+    return reply('🔴 *Status archive disabled*\n📥 New statuses will no longer be cached for deletion recovery.');
   }
 
   return reply(
     '📸 *SIERRA MD STATUS SETTINGS*\n\n' +
-    '📥 Automatic status archive: ' + (sessionState.STATUS_ARCHIVE.enabled ? '🟢 ON' : '🔴 OFF') + '\n' +
+    '📥 Deleted-status recovery: ' + (sessionState.STATUS_ARCHIVE.enabled ? '🟢 ON' : '🔴 OFF') + '\n' +
     '🕶️ Status read receipts: not sent by Sierra MD\n' +
     '⏳ Cache retention: up to 24 hours while the bot stays online\n' +
     '📦 Media limit: 12 MB\n\n' +
