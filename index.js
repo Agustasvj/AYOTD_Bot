@@ -169,18 +169,18 @@ async function cacheStatusForRecovery(incoming, sessionState, index) {
 
 async function forwardDeletedStatusToOwner(conn, status, ownerJid, statusId, index) {
   const sender = String(status.senderJid || 'Unknown sender').split('@')[0];
-  const header = '🗑️ *Deleted WhatsApp status recovered*\\n' +
-    '👤 *Posted by:* ' + sender + '\\n' +
+  const header = '🗑️ *Deleted WhatsApp status recovered*\n' +
+    '👤 *Posted by:* ' + sender + '\n' +
     '🆔 *Status ID:* ' + statusId;
 
   if (status.buffer && status.type) {
     await conn.sendMessage(ownerJid, {
       [status.type]: status.buffer,
-      caption: header + (status.caption ? '\\n\\n' + status.caption : '')
+      caption: header + (status.caption ? '\n\n' + status.caption : '')
     });
   } else {
     await conn.sendMessage(ownerJid, {
-      text: header + (status.text ? '\\n\\n' + status.text : '\\n\\n_(Status media could not be cached.)_')
+      text: header + (status.text ? '\n\n' + status.text : '\n\n_(Status media could not be cached.)_')
     });
   }
   console.log('[STATUS] Session ' + index + ': deleted status forwarded to owner DM.');
