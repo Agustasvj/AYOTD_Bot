@@ -10,6 +10,10 @@ services:
         value: 24.22.1
       - key: SUPABASE_URL
         sync: false
+      - key: SESSION_IDS
+        sync: false
+      - key: OWNER_NUMBERS
+        sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
         sync: false
       - key: APP_URL
