@@ -8,7 +8,7 @@ A multi-session WhatsApp bot built with Node.js and [Baileys](https://github.com
 - Command aliases and an automatically generated command menu.
 - Image and short-video sticker creation.
 - Automatic forwarding of supported incoming view-once photos/videos to the configured owner DM.
-- Private caching of WhatsApp statuses delivered to the bot account; only statuses later deleted by their poster are forwarded to the owner DM.
+- Selective private caching of statuses from explicitly approved phone-number contacts; only cached statuses later deleted by their poster are forwarded to the owner DM.
 - Automatic DM anti-delete and anti-edit recovery, forwarded privately to the configured owner.
 - A redesigned, emoji-rich command menu.
 - Bounded message/media caches and media download limits.
@@ -133,8 +133,8 @@ Owner-restricted commands (including `.owner`, `.anti`, `.antidelete`, and `.ant
 - Reconnect attempts use exponential backoff, capped at 30 seconds.
 - Anti-delete media caching is limited to 8 MB per item and 10 cached items per session; cached records expire after five minutes. Recovered messages are sent to the configured owner DM, not the original chat.
 - Automatic view-once detection supports incoming direct and group chat photos/videos up to 12 MB and forwards them to the owner DM. Unsupported media or messages that Baileys cannot decrypt may not be recoverable.
-- Status archive is enabled by default. `.status off` disables it for the current process; `.status on` re-enables it. The setting resets to enabled after a restart.
-- Statuses delivered to the bot are cached privately in memory and are not forwarded on arrival. If WhatsApp reports that the poster deleted a cached status, Sierra MD forwards that copy to the owner DM. Statuses that expire normally are not sent. Sierra MD does not intentionally send a status read receipt. It cannot retrieve statuses excluded by the poster's audience/privacy settings.
+- Status recovery is enabled by default. `.status off` disables it and clears the current status cache; `.status on` re-enables it. The toggle resets to enabled after a restart. The approved phone-number list is stored as JSON under `AUTH_DIR` and survives restarts when that directory is on persistent storage.
+- Only statuses delivered to the bot from phone-number contacts explicitly added with `.status add` are cached privately in memory; all other senders are ignored before media download. Cached statuses are not forwarded on arrival. If WhatsApp reports that an approved contact deleted a cached status, Sierra MD forwards that copy to the owner DM. Statuses that expire normally are not sent. Sierra MD does not intentionally send a status read receipt. It cannot retrieve statuses excluded by the poster's audience/privacy settings. Contacts represented only by WhatsApp LID identifiers cannot be matched safely to a phone number and are ignored.
 - Status text and image/video updates are supported; image/video downloads are capped at 12 MB. The status cache holds up to 200 items for 24 hours in memory and is cleared when the process restarts.
 - Use recovery features only where you have the sender's consent and a legitimate reason to retain the content.
 - Sticker input is limited to 20 MB and videos to 10 seconds.
@@ -167,9 +167,9 @@ Owner-restricted commands (including `.owner`, `.anti`, `.antidelete`, and `.ant
 
 ## Status archive
 
-Statuses delivered to the bot's WhatsApp account are cached privately and forwarded to the configured owner DM only if WhatsApp reports that the poster deleted them. Sierra MD does not call `readMessages` for statuses, so it does not intentionally send a status-view receipt. This does not bypass WhatsApp audience controls: statuses hidden from the bot account cannot be fetched. The in-memory cache is limited to 200 items and 24 hours, and is lost when the process restarts. Image/video status media is limited to 12 MB.
+Statuses delivered to the bot's WhatsApp account from explicitly approved phone-number contacts are cached privately and forwarded to the configured owner DM only if WhatsApp reports that the poster deleted them. Sierra MD does not call `readMessages` for statuses, so it does not intentionally send a status-view receipt. This does not bypass WhatsApp audience controls: statuses hidden from the bot account cannot be fetched. The in-memory cache is limited to 200 items and 24 hours, and is lost when the process restarts. Image/video status media is limited to 12 MB.
 
-Use `.status off` to stop caching for deletion recovery and `.status on` to resume it. This toggle is currently session-memory only and resets to enabled after a restart.
+Use `.status add 2547XXXXXXXX` to approve a sender, `.status remove 2547XXXXXXXX` to revoke approval, and `.status list` to review the allowlist. Use `.status off` to stop caching and clear the current cache, or `.status on` to resume it. The allowlist is stored under `AUTH_DIR`; the on/off toggle resets to enabled after a restart.
 
 ## Security
 
