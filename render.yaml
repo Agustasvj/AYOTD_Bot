@@ -1,28 +1,28 @@
 services:
-  - type: web
-    name: sierra-md
+  - type: worker
+    name: ayotd-whatsapp-bot
     runtime: node
     plan: starter
-    region: frankfurt
     buildCommand: npm install
     startCommand: npm start
-    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 24.22.1
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: DELIVERY_FEE
+        value: "0"
+      - key: AUTH_DIR
+        value: /var/data/whatsapp-auth
+      - key: WHATSAPP_SESSION_NAME
+        value: ayotd
+      - key: QR_IN_TERMINAL
+        value: "true"
     disk:
-      name: sierra-auth
+      name: ayotd-whatsapp-auth
       mountPath: /var/data
       sizeGB: 1
-    envVars:
-      - key: NODE_ENV
-        value: production
-      - key: AUTH_DIR
-        value: /var/data/auth
-      - key: SESSION_IDS
-        sync: false
-      - key: OWNER_NUMBERS
-        sync: false
-      - key: PREFIX
-        value: "."
-      - key: ALIVE_IMG
-        sync: false
-      - key: ALIVE_MSG
-        value: "Sierra MD is online! 🎉 😎"
