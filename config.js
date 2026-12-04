@@ -18,7 +18,7 @@ const config = {
 };
 
 config.assertReady = () => {
-  required('SUPABASE_URL');
+  if (!config.supabaseUrl) throw new Error('Missing required environment variable: SUPABASE_URL');
   required('SUPABASE_SERVICE_ROLE_KEY');
   if (!Number.isFinite(config.deliveryFee) || config.deliveryFee < 0) {
     throw new Error('DELIVERY_FEE must be a valid non-negative number.');
