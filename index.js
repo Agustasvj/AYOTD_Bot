@@ -60,8 +60,6 @@ async function importSessionIfNeeded(sessionPath, encodedSession) {
     throw new Error('The pairing website session export must contain BOTH Baileys creds and Signal keys. Generate a fresh full session export from the website.');
   }
 
-  await fs.writeFile(credsPath, JSON.stringify(creds, BufferJSON.replacer, 2));
-
   let restoredKeyCount = 0;
   for (const [type, records] of Object.entries(keys)) {
     if (!records || typeof records !== 'object' || Array.isArray(records)) continue;
@@ -80,6 +78,8 @@ async function importSessionIfNeeded(sessionPath, encodedSession) {
     throw new Error('The session export contains no Signal key records. A creds-only export will not work. Generate a fresh full session from the pairing website.');
   }
 
+  // Write creds last so an interrupted import can safely be retried.
+  await fs.writeFile(credsPath, JSON.stringify(creds, BufferJSON.replacer, 2));
   console.log(`Imported WhatsApp session and ${restoredKeyCount} Signal key records from SESSION_IDS.`);
 }
 
