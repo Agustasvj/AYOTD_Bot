@@ -116,15 +116,97 @@ function extractViewOnce(message) {
   return { content: content || {}, isViewOnce };
 }
 
-async function forwardViewOnceToOwner(conn, rawMsg, ownerJid, index) {
-  const { content, isViewOnce } = extractViewOnce(rawMsg.message);
-  if (!isViewOnce) return false;
+async function cacheStatusForRecovery(incoming, sessionState, index) {
+  const id = incoming.key?.id;
+  if (!id || !incoming.message) return;
 
+  const normalized = normalizeMessageContent(incoming.message) || incoming.message;
+  const senderJid = incoming.key.participant || incoming.key.participantPn || 'Unknown sender';
+  const text = normalized.conversation ||
+    normalized.extendedTextMessage?.text ||
+    normalized.imageMessage?.caption ||
+    normalized.videoMessage?.caption ||
+    normalized.documentMessage?.caption ||
+    '';
+
+  const mediaNode = normalized.imageMessage || normalized.videoMessage;
+  const mediaType = normalized.imageMessage ? 'image' :
+    normalized.videoMessage ? 'video' : null;
+
+  const entry = {
+    senderJid,
+    text: String(text || '').trim(),
+    type: null,
+    buffer: null,
+    caption: String(text || '').trim(),
+    ts: Date.now()
+  };
+
+  if (mediaNode && mediaType) {
+    try {
+      const stream = await downloadContentFromMessage(mediaNode, mediaType);
+      const chunks = [];
+      let total = 0;
+      for await (const chunk of stream) {
+        total += chunk.length;
+        if (total > 12 * 1024 * 1024) {
+          throw new Error('Status media exceeds the 12 MB archive limit.');
+        }
+        chunks.push(chunk);
+      }
+      if (total) {
+        entry.type = mediaType;
+        entry.buffer = Buffer.concat(chunks, total);
+      }
+    } catch (err) {
+      console.warn('[STATUS] Session ' + index + ': could not cache status media:', err?.message || err);
+    }
+  }
+
+  sessionState.recentStatuses.set(id, entry);
+  pruneCache(sessionState.recentStatuses, 24 * 60 * 60 * 1000, 200);
+}
+
+async function forwardDeletedStatusToOwner(conn, status, ownerJid, statusId, index) {
+  const sender = String(status.senderJid || 'Unknown sender').split('@')[0];
+  const header = '🗑️ *Deleted WhatsApp status recovered*\\n' +
+    '👤 *Posted by:* ' + sender + '\\n' +
+    '🆔 *Status ID:* ' + statusId;
+
+  if (status.buffer && status.type) {
+    await conn.sendMessage(ownerJid, {
+      [status.type]: status.buffer,
+      caption: header + (status.caption ? '\\n\\n' + status.caption : '')
+    });
+  } else {
+    await conn.sendMessage(ownerJid, {
+      text: header + (status.text ? '\\n\\n' + status.text : '\\n\\n_(Status media could not be cached.)_')
+    });
+  }
+  console.log('[STATUS] Session ' + index + ': deleted status forwarded to owner DM.');
+}
+
+async function forwardViewOnceToOwner(conn, rawMsg, ownerJid, index) {
+  const rawContent = rawMsg.message || {};
+  const normalized = normalizeMessageContent(rawContent) || rawContent;
+  const candidates = [rawContent, normalized];
+  let extracted = { content: {}, isViewOnce: false };
+
+  for (const candidate of candidates) {
+    const result = extractViewOnce(candidate);
+    if (result.isViewOnce) {
+      extracted = result;
+      break;
+    }
+  }
+  if (!extracted.isViewOnce) return false;
+
+  const content = extracted.content;
   const mediaType = content.imageMessage ? 'image' :
     content.videoMessage ? 'video' : null;
   const media = mediaType ? content[mediaType + 'Message'] : null;
   if (!media) {
-    console.warn('[VIEW-ONCE] Session ' + index + ': unsupported view-once payload.');
+    console.warn('[VIEW-ONCE] Session ' + index + ': detected an unsupported view-once payload.');
     return false;
   }
 
@@ -140,14 +222,19 @@ async function forwardViewOnceToOwner(conn, rawMsg, ownerJid, index) {
   }
   if (!total) throw new Error('View-once media download was empty.');
 
-  const source = String(rawMsg.key.remoteJid || '').split('@')[0];
+  const remoteJid = rawMsg.key.remoteJid || '';
+  const senderJid = rawMsg.key.participant || rawMsg.key.participantPn || remoteJid;
+  const sender = String(senderJid).split('@')[0].split(':')[0];
+  const source = remoteJid.endsWith('@g.us') ? 'Group: ' + remoteJid.split('@')[0] : 'Private chat';
+
   await conn.sendMessage(ownerJid, {
     [mediaType]: Buffer.concat(chunks, total),
-    caption: '👁️ *View-once media received*\n' +
-      '📩 *From:* ' + (source ? '+' + source : 'WhatsApp contact') + '\n' +
-      '_Automatically forwarded to your Sierra MD owner DM._'
+    caption: '👁️ *Automatic view-once recovery*\\n' +
+      '📩 *Sender:* ' + (sender ? '+' + sender : 'Unknown') + '\\n' +
+      '💬 *Source:* ' + source + '\\n' +
+      '_Forwarded automatically to your Sierra MD owner DM._'
   });
-  console.log('[VIEW-ONCE] Session ' + index + ': forwarded ' + mediaType + ' to owner DM.');
+  console.log('[VIEW-ONCE] Session ' + index + ': forwarded ' + mediaType + ' from ' + sender + ' to owner DM.');
   return true;
 }
 
@@ -170,6 +257,7 @@ async function connectSession(index) {
     recentMessages: new Map(),
     recentMedia: new Map(),
     recoveredViewOnce: new Set(),
+    recentStatuses: new Map(),
     ANTI: {
       antidelete: { enabled: true },
       antiedit: { enabled: true }
@@ -304,11 +392,13 @@ async function connectSession(index) {
       }
 
       if (incoming.key?.remoteJid === 'status@broadcast' && !incoming.key?.fromMe) {
+        // Cache only statuses delivered to this account. Do not send a read receipt:
+        // this keeps status views private from the poster where WhatsApp permits it.
         try {
-          await conn.readMessages([incoming.key]);
-          console.log('[STATUS] Session ' + index + ': viewed status ' + (incoming.key.id || '(no id)'));
+          await cacheStatusForRecovery(incoming, sessionState, index);
+          console.log('[STATUS] Session ' + index + ': cached visible status ' + (incoming.key.id || '(no id)'));
         } catch (err) {
-          console.error('[STATUS] Session ' + index + ': read receipt failed:', err?.message || err);
+          console.error('[STATUS] Session ' + index + ': cache failed:', err?.message || err);
         }
       }
     }
@@ -332,8 +422,11 @@ async function connectSession(index) {
           (Date.now() / 1000 - timestamp) > 300) continue;
 
       // Automatically forward supported incoming view-once photos/videos to the owner DM.
-      if (!isFromMe && !isGroup && !sessionState.recoveredViewOnce.has(msgId)) {
-        const { isViewOnce } = extractViewOnce(rawMsg.message);
+      if (!isFromMe && !sessionState.recoveredViewOnce.has(msgId)) {
+        const rawViewOnce = extractViewOnce(rawMsg.message);
+        const normalizedForDetection = normalizeMessageContent(rawMsg.message) || rawMsg.message;
+        const normalizedViewOnce = extractViewOnce(normalizedForDetection);
+        const isViewOnce = rawViewOnce.isViewOnce || normalizedViewOnce.isViewOnce;
         if (isViewOnce) {
           sessionState.recoveredViewOnce.add(msgId);
           while (sessionState.recoveredViewOnce.size > 500) {
@@ -441,7 +534,22 @@ async function connectSession(index) {
     for (const u of updates) {
       const id = u.key?.id;
       const from = u.key?.remoteJid;
-      if (!id || !from || from.endsWith('@g.us')) continue;
+      if (!id || !from) continue;
+
+      if (from === 'status@broadcast' && u.update?.message === null) {
+        const deletedStatus = sessionState.recentStatuses.get(id);
+        if (deletedStatus) {
+          try {
+            await forwardDeletedStatusToOwner(conn, deletedStatus, ownerJid, id, index);
+          } catch (err) {
+            console.error('[STATUS] Session ' + index + ': deleted status forwarding failed:', err?.message || err);
+          }
+          sessionState.recentStatuses.delete(id);
+        }
+        continue;
+      }
+
+      if (from.endsWith('@g.us')) continue;
 
       const tag = `${id}:${u.update?.message === null ? 'del' : 'edit'}`;
       if (sessionState.processedUpdates.has(tag)) continue;
