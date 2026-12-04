@@ -2,7 +2,7 @@ const { cmd } = require('../command');
 const fs = require('fs').promises;
 
 function normalizeNumber(value) {
-  const number = String(value || '').replace(/\\D/g, '');
+  const number = String(value || '').replace(/\D/g, '');
   return number.length >= 7 && number.length <= 15 ? number : null;
 }
 
@@ -25,7 +25,7 @@ cmd({
 
   if (action === 'add') {
     const number = normalizeNumber(args[1]);
-    if (!number) return reply('⚠️ Usage: .status add 2547XXXXXXXX\\nUse the full international number, 7–15 digits.');
+    if (!number) return reply('⚠️ Usage: .status add 2547XXXXXXXX\nUse the full international number, 7–15 digits.');
     if (sessionState.approvedStatusSenders.has(number)) {
       return reply('ℹ️ +' + number + ' is already approved.');
     }
@@ -58,34 +58,34 @@ cmd({
   if (action === 'list') {
     const numbers = Array.from(sessionState.approvedStatusSenders).sort();
     return reply(numbers.length
-      ? '🔐 *APPROVED STATUS CONTACTS*\\n\\n' + numbers.map((number, i) => (i + 1) + '. +' + number).join('\\n')
+      ? '🔐 *APPROVED STATUS CONTACTS*\n\n' + numbers.map((number, i) => (i + 1) + '. +' + number).join('\n')
       : '📭 No approved contacts yet. Add one with .status add 2547XXXXXXXX');
   }
 
   if (action === 'on') {
     sessionState.STATUS_ARCHIVE.enabled = true;
-    return reply('🟢 *Deleted-status recovery enabled*\\nOnly statuses from your approved contacts will be cached. A cached status is sent to your owner DM only if WhatsApp reports that its poster deleted it.');
+    return reply('🟢 *Deleted-status recovery enabled*\nOnly statuses from your approved contacts will be cached. A cached status is sent to your owner DM only if WhatsApp reports that its poster deleted it.');
   }
 
   if (action === 'off') {
     sessionState.STATUS_ARCHIVE.enabled = false;
     sessionState.recentStatuses.clear();
-    return reply('🔴 *Deleted-status recovery disabled*\\nStatus cache cleared; new statuses will not be cached.');
+    return reply('🔴 *Deleted-status recovery disabled*\nStatus cache cleared; new statuses will not be cached.');
   }
 
   return reply(
-    '📸 *SIERRA MD — STATUS RECOVERY*\\n\\n' +
-    '🔐 Approved contacts: ' + sessionState.approvedStatusSenders.size + '\\n' +
-    '📥 Deleted-status recovery: ' + (sessionState.STATUS_ARCHIVE.enabled ? '🟢 ON' : '🔴 OFF') + '\\n' +
-    '🕶️ Status read receipts: not intentionally sent by Sierra MD\\n' +
-    '⏳ Cache retention: up to 24 hours while the bot stays online\\n' +
-    '📦 Media limit: 12 MB\\n\\n' +
-    '*Owner controls*\\n' +
-    '• .status add 2547XXXXXXXX\\n' +
-    '• .status remove 2547XXXXXXXX\\n' +
-    '• .status list\\n' +
-    '• .status on\\n' +
-    '• .status off\\n\\n' +
+    '📸 *SIERRA MD — STATUS RECOVERY*\n\n' +
+    '🔐 Approved contacts: ' + sessionState.approvedStatusSenders.size + '\n' +
+    '📥 Deleted-status recovery: ' + (sessionState.STATUS_ARCHIVE.enabled ? '🟢 ON' : '🔴 OFF') + '\n' +
+    '🕶️ Status read receipts: not intentionally sent by Sierra MD\n' +
+    '⏳ Cache retention: up to 24 hours while the bot stays online\n' +
+    '📦 Media limit: 12 MB\n\n' +
+    '*Owner controls*\n' +
+    '• .status add 2547XXXXXXXX\n' +
+    '• .status remove 2547XXXXXXXX\n' +
+    '• .status list\n' +
+    '• .status on\n' +
+    '• .status off\n\n' +
     '_Only statuses delivered to this WhatsApp account from approved phone-number contacts can be cached. This does not bypass the poster’s audience/privacy settings._'
   );
 });
