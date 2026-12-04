@@ -123,8 +123,11 @@ The prefix defaults to `.`.
 | `.anti` | Show anti-delete and anti-edit status |
 | `.antidelete on/off` | Toggle DM anti-delete |
 | `.antiedit on/off` | Toggle DM anti-edit |
-| `.status` | Show status archive settings (owner only) |
-| `.status on/off` | Enable or disable automatic status archiving (owner only) |
+| `.status` | Show status recovery settings (owner only) |
+| `.status add 2547XXXXXXXX` | Approve a contact for status recovery (owner only) |
+| `.status remove 2547XXXXXXXX` | Remove a contact from the approved list (owner only) |
+| `.status list` | List approved status contacts (owner only) |
+| `.status on/off` | Enable or disable status recovery (owner only) |
 
 Owner-restricted commands (including `.owner`, `.anti`, `.antidelete`, and `.antiedit`) are marked in their command metadata and enforced by the message handler. Supported incoming view-once photos/videos are detected automatically and forwarded to the owner DM; no `.vv` command is required. A hidden `.vv` command remains as an optional manual fallback. Automatic detection also checks group messages and forwards supported media to the owner DM.
 
