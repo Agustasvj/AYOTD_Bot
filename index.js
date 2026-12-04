@@ -124,11 +124,21 @@ async function cacheStatusForRecovery(conn, incoming, sessionState, ownerJid, in
 
   const normalized = normalizeMessageContent(incoming.message) || incoming.message;
   // Match only phone-number JIDs. LID-only identities cannot safely be mapped to a phone number.
-  const senderJid = incoming.key.participantPn || incoming.key.participant || '';
+  const senderCandidates = [
+    incoming.key.participantPn,
+    incoming.key.participantAlt,
+    incoming.key.participant
+  ].filter(Boolean);
+  const senderJid = senderCandidates.find(value =>
+    /@(s\.whatsapp\.net|c\.us)$/.test(String(value))
+  ) || '';
   const senderAddress = String(senderJid).split('@')[0].split(':')[0];
-  const senderNumber = /@(s\.whatsapp\.net|c\.us)$/.test(String(senderJid))
-    ? senderAddress.replace(/\D/g, '') : '';
-  if (!senderNumber || !sessionState.approvedStatusSenders.has(senderNumber)) return;
+  const senderNumber = senderJid ? senderAddress.replace(/\D/g, '') : '';
+  if (!senderNumber || !sessionState.approvedStatusSenders.has(senderNumber)) {
+    const seen = senderCandidates.length ? senderCandidates.join(',') : 'no participant JID';
+    console.log('[STATUS] Session ' + index + ': ignored status from unapproved/unresolved sender (' + seen + ').');
+    return;
+  }
   const text = normalized.conversation ||
     normalized.extendedTextMessage?.text ||
     normalized.imageMessage?.caption ||
@@ -176,6 +186,27 @@ async function cacheStatusForRecovery(conn, incoming, sessionState, ownerJid, in
   // Keep the status only in the bounded in-memory cache. Do not forward it
   // unless WhatsApp later reports that the poster deleted it.
   console.log('[STATUS] Session ' + index + ': status cached privately; awaiting deletion event.');
+}
+
+async function handleDeletedStatusKey(conn, key, sessionState, ownerJid, index) {
+  const id = key?.id;
+  const remoteJid = key?.remoteJid;
+  if (!id || remoteJid !== 'status@broadcast') return false;
+
+  const deletedStatus = sessionState.recentStatuses.get(id);
+  if (!deletedStatus) {
+    console.log('[STATUS] Session ' + index + ': deletion event received for uncached status ' + id + '.');
+    return false;
+  }
+
+  try {
+    await forwardDeletedStatusToOwner(conn, deletedStatus, ownerJid, id, index);
+  } catch (err) {
+    console.error('[STATUS] Session ' + index + ': deleted status forwarding failed:', err?.stack || err);
+  } finally {
+    sessionState.recentStatuses.delete(id);
+  }
+  return true;
 }
 
 async function forwardDeletedStatusToOwner(conn, status, ownerJid, statusId, index) {
@@ -425,7 +456,7 @@ async function connectSession(index) {
         // this keeps status views private from the poster where WhatsApp permits it.
         try {
           await cacheStatusForRecovery(conn, incoming, sessionState, ownerJid, index);
-          console.log('[STATUS] Session ' + index + ': cached visible status ' + (incoming.key.id || '(no id)'));
+          // cacheStatusForRecovery logs only after an approved status is actually cached.
         } catch (err) {
           console.error('[STATUS] Session ' + index + ': cache failed:', err?.message || err);
         }
@@ -567,7 +598,16 @@ async function connectSession(index) {
     }
   });
 
-  // Anti-delete / anti-edit handler (unchanged from working version)
+  // Baileys emits explicit message revocations through messages.delete.
+  // Keep messages.update support too, for versions that represent revocation there.
+  conn.ev.on('messages.delete', async (event) => {
+    const keys = Array.isArray(event?.keys) ? event.keys : [];
+    for (const key of keys) {
+      await handleDeletedStatusKey(conn, key, sessionState, ownerJid, index);
+    }
+  });
+
+  // Anti-delete / anti-edit handler
   conn.ev.on('messages.update', async (updates) => {
     for (const u of updates) {
       const id = u.key?.id;
@@ -575,15 +615,7 @@ async function connectSession(index) {
       if (!id || !from) continue;
 
       if (from === 'status@broadcast' && u.update?.message === null) {
-        const deletedStatus = sessionState.recentStatuses.get(id);
-        if (deletedStatus) {
-          try {
-            await forwardDeletedStatusToOwner(conn, deletedStatus, ownerJid, id, index);
-          } catch (err) {
-            console.error('[STATUS] Session ' + index + ': deleted status forwarding failed:', err?.message || err);
-          }
-          sessionState.recentStatuses.delete(id);
-        }
+        await handleDeletedStatusKey(conn, u.key, sessionState, ownerJid, index);
         continue;
       }
 
