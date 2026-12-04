@@ -61,7 +61,7 @@ cmd({
       lines.push('');
     }
 
-    lines.push('💡 _Tip: use ' + prefix + 'help or ' + prefix + 'menu to explore commands._');
+    lines.push('💡 _Tip: use ' + prefix + 'menu to view the commands again._');
     lines.push('🚀 _Powered by Sierra Tech_');
 
     // Split only between lines so WhatsApp never receives a truncated menu.
