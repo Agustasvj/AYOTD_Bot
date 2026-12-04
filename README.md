@@ -8,6 +8,7 @@ A multi-session WhatsApp bot built with Node.js and [Baileys](https://github.com
 - Command aliases and an automatically generated command menu.
 - Image and short-video sticker creation.
 - Automatic forwarding of supported incoming view-once photos/videos to the configured owner DM.
+- Automatic archiving of WhatsApp statuses delivered to the bot account, with status read receipts withheld by Sierra MD.
 - Automatic DM anti-delete and anti-edit recovery, forwarded privately to the configured owner.
 - A redesigned, emoji-rich command menu.
 - Bounded message/media caches and media download limits.
@@ -158,6 +159,12 @@ Owner-restricted commands (including `.owner`, `.anti`, `.antidelete`, and `.ant
 ├── render.yaml
 └── temp/
 ```
+
+## Status archive
+
+Statuses delivered to the bot's WhatsApp account are forwarded to the configured owner DM as soon as they arrive. Sierra MD does not call `readMessages` for statuses, so it does not intentionally send a status-view receipt. This does not bypass WhatsApp audience controls: statuses hidden from the bot account cannot be fetched. The in-memory cache is limited to 200 items and 24 hours, and is lost when the process restarts. Image/video status media is limited to 12 MB.
+
+Use `.status off` to stop archiving and `.status on` to resume it. This toggle is currently session-memory only and resets to enabled after a restart.
 
 ## Security
 
