@@ -171,17 +171,17 @@ async function cacheStatusForRecovery(conn, incoming, sessionState, ownerJid, in
   // deletion cannot remove the only copy, even if WhatsApp omits a revoke event.
   try {
     const sender = String(senderJid).split('@')[0];
-    const header = '📸 *WhatsApp status archived*\\n' +
-      '👤 *Posted by:* ' + sender + '\\n' +
+    const header = '📸 *WhatsApp status archived*\n' +
+      '👤 *Posted by:* ' + sender + '\n' +
       '🕶️ *Private viewing:* no status read receipt sent by Sierra MD';
     if (entry.buffer && entry.type) {
       await conn.sendMessage(ownerJid, {
         [entry.type]: entry.buffer,
-        caption: header + (entry.caption ? '\\n\\n' + entry.caption : '')
+        caption: header + (entry.caption ? '\n\n' + entry.caption : '')
       });
     } else {
       await conn.sendMessage(ownerJid, {
-        text: header + (entry.text ? '\\n\\n' + entry.text : '\\n\\n_(Unsupported status media could not be archived.)_')
+        text: header + (entry.text ? '\n\n' + entry.text : '\n\n_(Unsupported status media could not be archived.)_')
       });
     }
     entry.forwarded = true;
