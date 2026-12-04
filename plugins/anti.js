@@ -2,46 +2,48 @@ const { cmd } = require('../command');
 
 cmd({
   pattern: 'anti',
-  desc: 'Check and control anti-delete / anti-edit (DM only)',
+  desc: 'Check anti-delete and anti-edit status (owner only)',
   category: 'owner',
   filename: __filename
 }, async (conn, mek, m, { reply, sessionState }) => {
   await reply(
-    `🛡️ Anti Features Status (DM only)\n\n` +
-    `Anti-delete: ${sessionState.ANTI.antidelete.enabled ? 'ON ✅' : 'OFF'}\n` +
-    `Anti-edit:   ${sessionState.ANTI.antiedit.enabled ? 'ON ✅' : 'OFF'}\n\n` +
-    `Commands:\n` +
-    `.antidelete on|off\n` +
-    `.antiedit on|off`
+    '🛡️ *SIERRA MD MESSAGE PROTECTION*\n\n' +
+    '🗑️ Anti-delete: ' + (sessionState.ANTI.antidelete.enabled ? '🟢 ON' : '🔴 OFF') + '\n' +
+    '✏️ Anti-edit: ' + (sessionState.ANTI.antiedit.enabled ? '🟢 ON' : '🔴 OFF') + '\n' +
+    '👁️ View-once detection: 🟢 AUTOMATIC\n\n' +
+    '⚙️ *Owner controls*\n' +
+    '• .antidelete on/off\n' +
+    '• .antiedit on/off\n\n' +
+    '📩 Recovered messages are sent to your owner DM.'
   );
 });
 
 cmd({
   pattern: 'antidelete',
   alias: ['antid'],
-  desc: 'Toggle anti-delete (recovers deleted messages/media in DMs)',
+  desc: 'Enable or disable automatic DM anti-delete',
   category: 'owner',
   filename: __filename
 }, async (conn, mek, m, { args, reply, sessionState }) => {
   const state = (args[0] || '').toLowerCase();
   if (!['on', 'off'].includes(state)) {
-    return reply('Usage: .antidelete on | off');
+    return reply('ℹ️ *Usage:* .antidelete on | off');
   }
   sessionState.ANTI.antidelete.enabled = state === 'on';
-  await reply(`Anti-delete turned ${state.toUpperCase()} (DM only)`);
+  await reply((state === 'on' ? '🟢' : '🔴') + ' *Anti-delete ' + state.toUpperCase() + '*\n📩 Recovered DMs will ' + (state === 'on' ? 'be forwarded to your owner DM.' : 'no longer be forwarded.'));
 });
 
 cmd({
   pattern: 'antiedit',
   alias: ['antie'],
-  desc: 'Toggle anti-edit (shows changes in DMs)',
+  desc: 'Enable or disable automatic DM anti-edit',
   category: 'owner',
   filename: __filename
 }, async (conn, mek, m, { args, reply, sessionState }) => {
   const state = (args[0] || '').toLowerCase();
   if (!['on', 'off'].includes(state)) {
-    return reply('Usage: .antiedit on | off');
+    return reply('ℹ️ *Usage:* .antiedit on | off');
   }
   sessionState.ANTI.antiedit.enabled = state === 'on';
-  await reply(`Anti-edit turned ${state.toUpperCase()} (DM only)`);
+  await reply((state === 'on' ? '🟢' : '🔴') + ' *Anti-edit ' + state.toUpperCase() + '*\n📩 Message edits will ' + (state === 'on' ? 'be forwarded to your owner DM.' : 'no longer be forwarded.'));
 });

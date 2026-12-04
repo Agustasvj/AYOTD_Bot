@@ -14,7 +14,7 @@ const CATEGORY_ICONS = {
 cmd({
   pattern: 'menu',
   alias: ['commands', 'cmdlist'],
-  desc: 'Show all available Sierra Bot commands',
+  desc: 'Show all available Sierra MD commands',
   category: 'main',
   filename: __filename
 }, async (conn, mek, m, { from, reply }) => {
@@ -24,6 +24,7 @@ cmd({
       command.pattern && !command.dontAddCommandList
     );
     const grouped = new Map();
+
     for (const command of visible) {
       const category = String(command.category || 'misc').toLowerCase();
       if (!grouped.has(category)) grouped.set(category, []);
@@ -34,12 +35,16 @@ cmd({
       ...CATEGORY_ORDER.filter(category => grouped.has(category)),
       ...[...grouped.keys()].filter(category => !CATEGORY_ORDER.includes(category)).sort()
     ];
+
     const lines = [
-      '╭━━━〔 🤖 *SIERRA BOT* 〕━━━╮',
-      '┃ ⚡ Status: Online',
-      '┃ 🔑 Prefix: ' + prefix,
+      '╭━━━━━━━━━━━━━━━━━━━━━━╮',
+      '┃ 🤖 *SIERRA MD*',
+      '┃ ⚡ Status: ONLINE',
+      '┃ 🔖 Prefix: ' + prefix,
       '┃ 📚 Commands: ' + visible.length,
       '╰━━━━━━━━━━━━━━━━━━━━━━╯',
+      '',
+      '👋 _Welcome! Here are your commands:_',
       ''
     ];
 
@@ -47,20 +52,23 @@ cmd({
       const entries = grouped.get(category).sort((a, b) =>
         a.pattern.localeCompare(b.pattern)
       );
-      lines.push((CATEGORY_ICONS[category] || '📦') + ' *' + category.toUpperCase() + '*');
+      lines.push('╭─〔 ' + (CATEGORY_ICONS[category] || '📦') + ' *' + category.toUpperCase() + '* 〕');
       for (const entry of entries) {
-        const description = entry.desc ? ' — ' + entry.desc : '';
-        lines.push('  • ' + prefix + entry.pattern + description);
+        lines.push('│ ▫️ *' + prefix + entry.pattern + '*');
+        if (entry.desc) lines.push('│   _' + entry.desc + '_');
       }
+      lines.push('╰────────────────────');
       lines.push('');
     }
 
-    lines.push('_Powered by Sierra Tech_');
-    const menuText = lines.join('\n');
+    lines.push('💡 _Tip: use ' + prefix + 'menu to view the commands again._');
+    lines.push('🚀 _Powered by Sierra Tech_');
+
+    // Split only between lines so WhatsApp never receives a truncated menu.
     const chunks = [];
     let chunk = '';
-    for (const line of menuText.split('\n')) {
-      if (chunk.length + line.length + 1 > 3500 && chunk) {
+    for (const line of lines) {
+      if (chunk.length + line.length + 1 > 3200 && chunk) {
         chunks.push(chunk);
         chunk = '';
       }

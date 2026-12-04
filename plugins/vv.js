@@ -5,8 +5,9 @@ const MAX_VIEW_ONCE_BYTES = 12 * 1024 * 1024;
 
 cmd({
   pattern: 'vv',
-  desc: 'Forward supported view-once media to the owner (owner only)',
+  desc: 'Manual fallback for view-once recovery (automatic detection is enabled)',
   category: 'owner',
+  dontAddCommandList: true,
   filename: __filename
 },
 async (conn, mek, m, { from, reply, ownerJid }) => {
@@ -19,7 +20,7 @@ async (conn, mek, m, { from, reply, ownerJid }) => {
     const quotedMessage = contextInfo?.quotedMessage;
 
     if (!quotedMessage) {
-      return await reply('Please *reply* to a view-once photo or video.');
+      return await reply('ℹ️ Automatic view-once detection is enabled. For manual recovery, reply to a supported view-once photo or video.');
     }
 
     // Handle all view-once formats (v1 and v2)
@@ -59,7 +60,7 @@ async (conn, mek, m, { from, reply, ownerJid }) => {
     const destination = ownerJid || from;
     await conn.sendMessage(destination, {
       [mediaType]: buffer,
-      caption: '👁️ *View-once media recovered!*\n\n*Sierra MD* | Powered by Sierra Tech'
+      caption: '👁️ *View-once media recovered!*\n📩 Sent to the configured owner DM.\n\n*Sierra MD* | Powered by Sierra Tech'
     }, { quoted: mek });
 
   } catch (e) {

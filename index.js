@@ -78,12 +78,86 @@ function pruneCache(map, maxAgeMs, maxEntries) {
   while (map.size > maxEntries) map.delete(map.keys().next().value);
 }
 
+// Unwrap WhatsApp ephemeral wrappers and identify view-once payloads.
+function extractViewOnce(message) {
+  let content = message;
+  let isViewOnce = false;
+
+  for (let depth = 0; depth < 6 && content; depth++) {
+    if (content.ephemeralMessage?.message) {
+      content = content.ephemeralMessage.message;
+      continue;
+    }
+    if (content.viewOnceMessage?.message) {
+      content = content.viewOnceMessage.message;
+      isViewOnce = true;
+      continue;
+    }
+    if (content.viewOnceMessageV2?.message) {
+      content = content.viewOnceMessageV2.message;
+      isViewOnce = true;
+      continue;
+    }
+    if (content.viewOnceMessageV2Extension?.message) {
+      content = content.viewOnceMessageV2Extension.message;
+      isViewOnce = true;
+      continue;
+    }
+    if (content.documentWithCaptionMessage?.message) {
+      content = content.documentWithCaptionMessage.message;
+      continue;
+    }
+    break;
+  }
+
+  if (content?.imageMessage?.viewOnce || content?.videoMessage?.viewOnce) {
+    isViewOnce = true;
+  }
+  return { content: content || {}, isViewOnce };
+}
+
+async function forwardViewOnceToOwner(conn, rawMsg, ownerJid, index) {
+  const { content, isViewOnce } = extractViewOnce(rawMsg.message);
+  if (!isViewOnce) return false;
+
+  const mediaType = content.imageMessage ? 'image' :
+    content.videoMessage ? 'video' : null;
+  const media = mediaType ? content[mediaType + 'Message'] : null;
+  if (!media) {
+    console.warn('[VIEW-ONCE] Session ' + index + ': unsupported view-once payload.');
+    return false;
+  }
+
+  const stream = await downloadContentFromMessage(media, mediaType);
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of stream) {
+    total += chunk.length;
+    if (total > 12 * 1024 * 1024) {
+      throw new Error('View-once media exceeds the 12 MB recovery limit.');
+    }
+    chunks.push(chunk);
+  }
+  if (!total) throw new Error('View-once media download was empty.');
+
+  const source = String(rawMsg.key.remoteJid || '').split('@')[0];
+  await conn.sendMessage(ownerJid, {
+    [mediaType]: Buffer.concat(chunks, total),
+    caption: '👁️ *View-once media received*\n' +
+      '📩 *From:* ' + (source ? '+' + source : 'WhatsApp contact') + '\n' +
+      '_Automatically forwarded to your Sierra MD owner DM._'
+  });
+  console.log('[VIEW-ONCE] Session ' + index + ': forwarded ' + mediaType + ' to owner DM.');
+  return true;
+}
+
 async function connectSession(index) {
   if (connectingSessions.has(index)) return;
   connectingSessions.add(index);
   try {
   const sessionId = sessionIds[index];
   const ownerNumber = ownerNumbers[index];
+  const ownerJid = ownerNumber.replace(/[^0-9]/g, '') + '@s.whatsapp.net';
   const authRoot = process.env.AUTH_DIR || path.join(process.cwd(), 'temp', 'auth');
   const sessionPath = path.join(authRoot, 'session_' + index);
 
@@ -95,6 +169,7 @@ async function connectSession(index) {
     processedUpdates: new Set(),
     recentMessages: new Map(),
     recentMedia: new Map(),
+    recoveredViewOnce: new Set(),
     ANTI: {
       antidelete: { enabled: true },
       antiedit: { enabled: true }
@@ -199,7 +274,6 @@ async function connectSession(index) {
         sessionState.isConnected = true;
 
         // Send startup DM to owner
-        const ownerJid = ownerNumber.replace(/[^0-9]/g, '') + '@s.whatsapp.net';
         const uptime = new Date().toLocaleString('en-KE', { timeZone: 'Africa/Nairobi' });
         await conn.sendMessage(ownerJid, {
           text: `✅ *Sierra MD is now online!*\n\n` +
@@ -248,16 +322,37 @@ async function connectSession(index) {
       const msgId = rawMsg.key.id;
       if (!msgId || sessionState.processedMessages.has(msgId)) continue;
 
-      const normalized = normalizeMessageContent(rawMsg.message) || rawMsg.message;
-      const msg = { ...rawMsg, message: normalized };
-      const from = msg.key.remoteJid;
+      const from = rawMsg.key.remoteJid;
       const isGroup = from.endsWith('@g.us');
-      const isFromMe = Boolean(msg.key.fromMe);
+      const isFromMe = Boolean(rawMsg.key.fromMe);
 
-      // Avoid replaying old history as commands.
-      const timestamp = Number(msg.messageTimestamp || 0);
+      // Avoid replaying old history as commands or forwarding old view-once media.
+      const timestamp = Number(rawMsg.messageTimestamp || 0);
       if (mek.type === 'append' && timestamp &&
           (Date.now() / 1000 - timestamp) > 300) continue;
+
+      // Automatically forward supported incoming view-once photos/videos to the owner DM.
+      if (!isFromMe && !isGroup && !sessionState.recoveredViewOnce.has(msgId)) {
+        const { isViewOnce } = extractViewOnce(rawMsg.message);
+        if (isViewOnce) {
+          sessionState.recoveredViewOnce.add(msgId);
+          while (sessionState.recoveredViewOnce.size > 500) {
+            sessionState.recoveredViewOnce.delete(sessionState.recoveredViewOnce.values().next().value);
+          }
+          try {
+            await forwardViewOnceToOwner(conn, rawMsg, ownerJid, index);
+          } catch (err) {
+            console.error('[VIEW-ONCE] Session ' + index + ': recovery failed:', err?.message || err);
+            await conn.sendMessage(ownerJid, {
+              text: '⚠️ Sierra MD detected view-once media but could not recover it: ' +
+                (err?.message || 'unknown error')
+            }).catch(() => {});
+          }
+        }
+      }
+
+      const normalized = normalizeMessageContent(rawMsg.message) || rawMsg.message;
+      const msg = { ...rawMsg, message: normalized };
 
       sessionState.processedMessages.add(msgId);
       setTimeout(() => sessionState.processedMessages.delete(msgId), 120000);
@@ -318,7 +413,6 @@ async function connectSession(index) {
         continue;
       }
 
-      const ownerJid = ownerNumber.replace(/[^0-9]/g, '') + '@s.whatsapp.net';
       const senderJid = isGroup ? (msg.key.participant || '') : from;
       const ownerDigits = ownerNumber.replace(/[^0-9]/g, '');
       const isOwner = isFromMe || senderJid === ownerJid ||
@@ -360,13 +454,13 @@ async function connectSession(index) {
 
       if (sessionState.ANTI.antidelete.enabled && u.update?.message === null) {
         if (cachedMedia) {
-          await conn.sendMessage(from, {
+          await conn.sendMessage(ownerJid, {
             [cachedMedia.type]: cachedMedia.buffer,
-            caption: `🗑️ Recovered deleted ${cachedMedia.type}${cachedMedia.caption ? `\n${cachedMedia.caption}` : ''}`
+            caption: `🗑️ *Deleted media recovered*\n📩 *From:* +${from.split('@')[0]}${cachedMedia.caption ? `\n\n${cachedMedia.caption}` : ''}`
           }).catch(() => {});
           sessionState.recentMedia.delete(id);
         } else if (cached) {
-          await conn.sendMessage(from, { text: `🗑️ Deleted: ${cached.content || '(non-text)'}` });
+          await conn.sendMessage(ownerJid, { text: `🗑️ *Deleted message recovered*\n📩 *From:* +${from.split('@')[0]}\n\n${cached.content || '(non-text message)'}` }).catch(() => {});
         }
         sessionState.recentMessages.delete(id);
       }
@@ -385,9 +479,9 @@ async function connectSession(index) {
         const oldText = (cached.content || '').trim();
 
         if (newText && newText !== oldText) {
-          await conn.sendMessage(from, {
-            text: `✏️ Edited:\nBefore: ${oldText || '(empty)'}\nAfter: ${newText}`
-          });
+          await conn.sendMessage(ownerJid, {
+            text: `✏️ *Message edited*\n📩 *From:* +${from.split('@')[0]}\n\n*Before:* ${oldText || '(empty)'}\n*After:* ${newText}`
+          }).catch(() => {});
           cached.content = newText;
         }
       }
@@ -412,17 +506,32 @@ async function startAllSessions() {
 setTimeout(startAllSessions, 4000);
 
 const server = http.createServer((req, res) => {
+  const connectedSessions = Array.from(sessions.values())
+    .filter(session => session.sessionState?.isConnected).length;
+
   if (req.url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({
-      status: 'ok',
+      status: connectedSessions > 0 ? 'ok' : 'degraded',
       service: 'Sierra MD',
       uptime: Math.floor(process.uptime()),
-      sessions: sessions.size
+      connectedSessions,
+      configuredSessions: sessionIds.length
     }));
   }
+
+  if (req.url === '/ready') {
+    const ready = connectedSessions > 0;
+    res.writeHead(ready ? 200 : 503, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({
+      ready,
+      connectedSessions,
+      configuredSessions: sessionIds.length
+    }));
+  }
+
   res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
-  res.end('Sierra MD is running');
+  res.end('Sierra MD is running 🚀');
 });
 
 server.listen(Number(process.env.PORT) || 10000, '0.0.0.0', () => {
