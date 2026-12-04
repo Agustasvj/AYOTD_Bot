@@ -126,7 +126,7 @@ Owner-restricted commands (including `.owner`, `.anti`, `.antidelete`, and `.ant
 - Automatic view-once detection supports incoming DM photos/videos up to 12 MB and forwards them to the owner DM. Unsupported media or messages that Baileys cannot decrypt may not be recoverable.
 - Use recovery features only where you have the sender's consent and a legitimate reason to retain the content.
 - Sticker input is limited to 20 MB and videos to 10 seconds.
-- Render health checks use `/health`; the JSON response includes connected and configured WhatsApp session counts. `/ready` returns HTTP 503 when no WhatsApp session is connected.
+- Render health checks use `/health`; the JSON response includes connected and configured WhatsApp session counts. `/ready` returns HTTP 503 when no WhatsApp session is connected. Use `/ready` when checking bot connectivity and `/health` for a simple uptime ping.
 - On Render Free, an external uptime monitor can request `https://YOUR-SERVICE.onrender.com/health` every 5 minutes to reduce idle spin-down. This does not make Free hosting production-reliable or provide persistent storage. Paid Render services do not spin down.
 - Keep exactly one running instance when using local multi-file auth storage.
 - The WhatsApp Web protocol can change independently of this project. Keep the Baileys dependency pinned and test upgrades before deploying.
