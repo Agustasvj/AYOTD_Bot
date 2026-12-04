@@ -123,7 +123,12 @@ async function cacheStatusForRecovery(conn, incoming, sessionState, ownerJid, in
   if (!id || !incoming.message) return;
 
   const normalized = normalizeMessageContent(incoming.message) || incoming.message;
-  const senderJid = incoming.key.participant || incoming.key.participantPn || 'Unknown sender';
+  // Match only phone-number JIDs. LID-only identities cannot safely be mapped to a phone number.
+  const senderJid = incoming.key.participantPn || incoming.key.participant || '';
+  const senderAddress = String(senderJid).split('@')[0].split(':')[0];
+  const senderNumber = /@(s\\.whatsapp\\.net|c\\.us)$/.test(String(senderJid))
+    ? senderAddress.replace(/\\D/g, '') : '';
+  if (!senderNumber || !sessionState.approvedStatusSenders.has(senderNumber)) return;
   const text = normalized.conversation ||
     normalized.extendedTextMessage?.text ||
     normalized.imageMessage?.caption ||
@@ -253,6 +258,7 @@ async function connectSession(index) {
   const ownerJid = ownerNumber.replace(/[^0-9]/g, '') + '@s.whatsapp.net';
   const authRoot = process.env.AUTH_DIR || path.join(process.cwd(), 'temp', 'auth');
   const sessionPath = path.join(authRoot, 'session_' + index);
+  const statusAllowlistPath = path.join(authRoot, 'status-allowlist-session_' + index + '.json');
 
   // msgStore lets Baileys re-decrypt messages on retry — fixes 'waiting for this message'
   const msgStore = new Map();
@@ -265,6 +271,8 @@ async function connectSession(index) {
     recoveredViewOnce: new Set(),
     processingViewOnce: new Set(),
     recentStatuses: new Map(),
+    approvedStatusSenders: new Set(),
+    statusAllowlistPath: null,
     STATUS_ARCHIVE: { enabled: true },
     ANTI: {
       antidelete: { enabled: true },
@@ -277,6 +285,19 @@ async function connectSession(index) {
     await fs.mkdir(sessionPath, { recursive: true });
   } catch (err) {
     if (err.code !== 'EEXIST') throw err;
+  }
+
+  sessionState.statusAllowlistPath = statusAllowlistPath;
+  try {
+    const savedSenders = JSON.parse(await fs.readFile(statusAllowlistPath, 'utf-8'));
+    if (Array.isArray(savedSenders)) {
+      for (const value of savedSenders) {
+        const number = String(value).replace(/\\D/g, '');
+        if (number.length >= 7 && number.length <= 15) sessionState.approvedStatusSenders.add(number);
+      }
+    }
+  } catch (err) {
+    if (err.code !== 'ENOENT') console.warn('[STATUS] Session ' + index + ': could not load approved contacts:', err.message || err);
   }
 
   // Import a complete Baileys auth export once. A valid session consists of
