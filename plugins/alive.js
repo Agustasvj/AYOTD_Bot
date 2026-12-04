@@ -9,14 +9,14 @@ cmd({
 },
 async (conn, mek, m, { from, reply }) => {
   try {
-    const message = config.ALIVE_MSG || '✅ Bot is online';
+    const message = config.ALIVE_MSG || '✅ Sierra MD is online and ready! 🚀';
     if (config.ALIVE_IMG) {
       await conn.sendMessage(from, { image: { url: config.ALIVE_IMG }, caption: message }, { quoted: mek });
     } else {
       await reply(message);
     }
   } catch (e) {
-    await reply(`Error: ${e.message}`);
+    await reply(`❌ Status check failed: ${e.message}`);
   }
 });
 
