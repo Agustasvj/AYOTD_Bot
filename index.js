@@ -50,11 +50,11 @@ const reconnectTimers = new Map();
 const reconnectAttempts = new Map();
 const connectingSessions = new Set();
 
-function scheduleReconnect(index) {
+function scheduleReconnect(index, minimumDelayMs = 0) {
   if (reconnectTimers.has(index)) return;
   const attempt = (reconnectAttempts.get(index) || 0) + 1;
   reconnectAttempts.set(index, attempt);
-  const delay = Math.min(30000, 2000 * (2 ** Math.min(attempt - 1, 4)));
+  const delay = Math.max(minimumDelayMs, Math.min(30000, 2000 * (2 ** Math.min(attempt - 1, 4))));
   console.warn('[SESSION ' + index + '] Reconnecting in ' + Math.round(delay / 1000) + 's (attempt ' + attempt + ')');
   const timer = setTimeout(() => {
     reconnectTimers.delete(index);
@@ -428,20 +428,9 @@ async function connectSession(index) {
         clearTimeout(pendingReconnect);
         reconnectTimers.delete(index);
       }
-      reconnectAttempts.delete(index);
       if (!sessionState.isConnected) {
         console.log(`Session ${index} (${ownerNumber}) connected`);
         sessionState.isConnected = true;
-
-        // Send startup DM to owner
-        const uptime = new Date().toLocaleString('en-KE', { timeZone: 'Africa/Nairobi' });
-        await conn.sendMessage(ownerJid, {
-          text: `✅ *Sierra MD is now online!*\n\n` +
-                `📅 *Time:* ${uptime}\n` +
-                `🔢 *Session:* ${index}\n` +
-                `📞 *Number:* ${ownerNumber}\n\n` +
-                `_Type .alive to confirm the bot is responding._`
-        }).catch(() => {});
       }
     }
     if (u.connection === 'close') {
@@ -451,7 +440,10 @@ async function connectSession(index) {
         disconnectError?.data?.attrs?.code ?? 'unknown';
       console.warn('[SESSION ' + index + '] Connection closed; code=' + disconnectCode +
         '; reason=' + (disconnectError?.message || 'not supplied by WhatsApp'));
-      if (disconnectCode !== DisconnectReason.loggedOut) {
+      if (disconnectCode === 440) {
+        console.error('[SESSION ' + index + '] WhatsApp reports a competing connection. Ensure only one Heroku dyno/process uses this SESSION_IDS value.');
+        scheduleReconnect(index, 30000);
+      } else if (disconnectCode !== DisconnectReason.loggedOut) {
         scheduleReconnect(index);
       } else {
         console.error('[SESSION ' + index + '] Logged out. Re-link this WhatsApp session before restarting.');
@@ -549,6 +541,16 @@ async function connectSession(index) {
         normalized.templateButtonReplyMessage?.selectedId ||
         '';
       const text = String(body).trim();
+
+      if (!isGroup && !isFromMe) {
+        const messageTypes = Object.keys(normalized).filter(key => normalized[key] != null);
+        console.log('[INBOUND] Session ' + index + ': private message received; remoteJid=' +
+          String(from) + '; remoteJidAlt=' + String(rawMsg.key.remoteJidAlt || 'none') +
+          '; participantPn=' + String(rawMsg.key.participantPn || 'none') +
+          '; keyFields=' + Object.keys(rawMsg.key || {}).join(',') +
+          '; messageTypes=' + messageTypes.join(',') +
+          '; textPresent=' + Boolean(text));
+      }
 
       if (!isGroup) {
         sessionState.recentMessages.set(msgId, { from, content: text, ts: Date.now() });
