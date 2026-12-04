@@ -94,9 +94,15 @@ Render persistent disks require a paid web service plan. The Blueprint uses the 
 
 The app is Node.js-based and can run on Heroku, but **the current deployment setup is designed for Render**. Heroku dynos have an ephemeral filesystem, while Baileys stores changing credentials and Signal keys under `AUTH_DIR`. A dyno restart can discard those files and may force WhatsApp re-linking.
 
-Before using Heroku as a reliable production host, add a durable auth-storage adapter (for example, backed by a managed database or object storage) and restore the latest credentials before starting Baileys. Merely setting `AUTH_DIR` to a different local directory does not make it persistent.
+A `Procfile` is included so Heroku knows to run `npm start`. For a temporary test deployment:
 
-Heroku's Eco dynos sleep after inactivity; use an always-on dyno tier for a continuously connected WhatsApp bot. See Heroku's current [dyno pricing](https://www.heroku.com/pricing/) and [filesystem documentation](https://devcenter.heroku.com/articles/dyno-isolation).
+1. Create a Heroku app and add the Node.js buildpack.
+2. Set `SESSION_IDS` and `OWNER_NUMBERS` as config vars (never commit them).
+3. Push this branch to the Heroku Git remote.
+
+This can run the app, but **do not rely on it as a stable production WhatsApp session yet**. Before using Heroku reliably, add a durable auth-storage adapter (for example, backed by a managed database or object storage) and restore the latest credentials before starting Baileys. Merely setting `AUTH_DIR` to a different local directory does not make it persistent.
+
+Heroku's Eco dynos sleep after 30 minutes without traffic; use an always-on dyno tier for a continuously connected WhatsApp bot. See Heroku's current [dyno pricing](https://www.heroku.com/pricing/) and [filesystem documentation](https://devcenter.heroku.com/articles/dyno-isolation).
 
 ## Commands
 
@@ -148,6 +154,7 @@ Owner-restricted commands (including `.owner`, `.anti`, `.antidelete`, and `.ant
 │   ├── sticker.js
 │   ├── utility.js
 │   └── vv.js
+├── Procfile
 ├── render.yaml
 └── temp/
 ```
