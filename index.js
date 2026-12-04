@@ -410,7 +410,7 @@ async function connectSession(index) {
           rawMsg.key.remoteJid === 'status@broadcast') continue;
 
       const msgId = rawMsg.key.id;
-      if (!msgId || sessionState.processedMessages.has(msgId)) continue;
+      if (!msgId) continue;
 
       const from = rawMsg.key.remoteJid;
       const isGroup = from.endsWith('@g.us');
@@ -443,6 +443,10 @@ async function connectSession(index) {
           }
         }
       }
+
+      // Some Baileys sessions first emit a placeholder and later emit the decrypted
+      // message with the same ID. Run view-once detection before this duplicate guard.
+      if (sessionState.processedMessages.has(msgId)) continue;
 
       const normalized = normalizeMessageContent(rawMsg.message) || rawMsg.message;
       const msg = { ...rawMsg, message: normalized };
