@@ -116,7 +116,8 @@ function extractViewOnce(message) {
   return { content: content || {}, isViewOnce };
 }
 
-async function cacheStatusForRecovery(incoming, sessionState, index) {
+async function cacheStatusForRecovery(conn, incoming, sessionState, ownerJid, index) {
+  if (!sessionState.STATUS_ARCHIVE.enabled) return;
   const id = incoming.key?.id;
   if (!id || !incoming.message) return;
 
@@ -165,6 +166,29 @@ async function cacheStatusForRecovery(incoming, sessionState, index) {
 
   sessionState.recentStatuses.set(id, entry);
   pruneCache(sessionState.recentStatuses, 24 * 60 * 60 * 1000, 200);
+
+  // Archive the status as soon as it reaches this account. This means a later
+  // deletion cannot remove the only copy, even if WhatsApp omits a revoke event.
+  try {
+    const sender = String(senderJid).split('@')[0];
+    const header = '📸 *WhatsApp status archived*\\n' +
+      '👤 *Posted by:* ' + sender + '\\n' +
+      '🕶️ *Private viewing:* no status read receipt sent by Sierra MD';
+    if (entry.buffer && entry.type) {
+      await conn.sendMessage(ownerJid, {
+        [entry.type]: entry.buffer,
+        caption: header + (entry.caption ? '\\n\\n' + entry.caption : '')
+      });
+    } else {
+      await conn.sendMessage(ownerJid, {
+        text: header + (entry.text ? '\\n\\n' + entry.text : '\\n\\n_(Unsupported status media could not be archived.)_')
+      });
+    }
+    entry.forwarded = true;
+    console.log('[STATUS] Session ' + index + ': status archived to owner DM.');
+  } catch (err) {
+    console.error('[STATUS] Session ' + index + ': archive forwarding failed:', err?.message || err);
+  }
 }
 
 async function forwardDeletedStatusToOwner(conn, status, ownerJid, statusId, index) {
@@ -259,6 +283,7 @@ async function connectSession(index) {
     recoveredViewOnce: new Set(),
     processingViewOnce: new Set(),
     recentStatuses: new Map(),
+    STATUS_ARCHIVE: { enabled: true },
     ANTI: {
       antidelete: { enabled: true },
       antiedit: { enabled: true }
@@ -396,7 +421,7 @@ async function connectSession(index) {
         // Cache only statuses delivered to this account. Do not send a read receipt:
         // this keeps status views private from the poster where WhatsApp permits it.
         try {
-          await cacheStatusForRecovery(incoming, sessionState, index);
+          await cacheStatusForRecovery(conn, incoming, sessionState, ownerJid, index);
           console.log('[STATUS] Session ' + index + ': cached visible status ' + (incoming.key.id || '(no id)'));
         } catch (err) {
           console.error('[STATUS] Session ' + index + ': cache failed:', err?.message || err);
@@ -550,7 +575,13 @@ async function connectSession(index) {
         const deletedStatus = sessionState.recentStatuses.get(id);
         if (deletedStatus) {
           try {
-            await forwardDeletedStatusToOwner(conn, deletedStatus, ownerJid, id, index);
+            if (deletedStatus.forwarded) {
+              await conn.sendMessage(ownerJid, {
+                text: '🗑️ *Status deleted by its poster*\\nThe status was already archived in your DM before it was deleted.'
+              });
+            } else {
+              await forwardDeletedStatusToOwner(conn, deletedStatus, ownerJid, id, index);
+            }
           } catch (err) {
             console.error('[STATUS] Session ' + index + ': deleted status forwarding failed:', err?.message || err);
           }
