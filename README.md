@@ -10,7 +10,7 @@ Baileys-powered WhatsApp ordering for the AYOTD food ordering platform. The bot 
 - Live menu from Supabase — unavailable or inactive products are never shown
 - WhatsApp ordering by menu number or product name
 - Basket, quantity changes, checkout and explicit order confirmation
-- Pickup and delivery orders
+- Delivery-only orders with a required delivery address
 - Order tracking and cancellation of pending orders
 - Uses AYOTD order tables and marks orders as `WHATSAPP_DM`
 
@@ -53,10 +53,11 @@ Treat `SESSION_IDS` like a password. Never share it in chat, screenshots, logs o
 ## Customer flow
 
 - Send `hi` or `menu` to browse food.
-- Reply with menu numbers, e.g. `2x #1, #3`, or product names.
+- Select multiple menu items in one message, e.g. `2x #1, #3`, or use product names.
+- Change an item quantity with `qty 1 3` (sets menu item #1 to quantity 3); remove it with `remove 1`.
 - Type `cart` to review the basket.
 - Type `done` to check out.
-- Follow prompts for name, pickup/delivery, address and payment.
+- Follow prompts for your name, delivery address, special instructions and payment.
 - Review the total and type `confirm` to place the order.
 
 Other options: `track`, `track AYOTD-...`, `cancel`, `help`.
