@@ -257,6 +257,7 @@ async function connectSession(index) {
     recentMessages: new Map(),
     recentMedia: new Map(),
     recoveredViewOnce: new Set(),
+    processingViewOnce: new Set(),
     recentStatuses: new Map(),
     ANTI: {
       antidelete: { enabled: true },
@@ -427,19 +428,24 @@ async function connectSession(index) {
         const normalizedForDetection = normalizeMessageContent(rawMsg.message) || rawMsg.message;
         const normalizedViewOnce = extractViewOnce(normalizedForDetection);
         const isViewOnce = rawViewOnce.isViewOnce || normalizedViewOnce.isViewOnce;
-        if (isViewOnce) {
-          sessionState.recoveredViewOnce.add(msgId);
-          while (sessionState.recoveredViewOnce.size > 500) {
-            sessionState.recoveredViewOnce.delete(sessionState.recoveredViewOnce.values().next().value);
-          }
+        if (isViewOnce && !sessionState.processingViewOnce.has(msgId)) {
+          sessionState.processingViewOnce.add(msgId);
           try {
-            await forwardViewOnceToOwner(conn, rawMsg, ownerJid, index);
+            const recovered = await forwardViewOnceToOwner(conn, rawMsg, ownerJid, index);
+            if (recovered) {
+              sessionState.recoveredViewOnce.add(msgId);
+              while (sessionState.recoveredViewOnce.size > 500) {
+                sessionState.recoveredViewOnce.delete(sessionState.recoveredViewOnce.values().next().value);
+              }
+            }
           } catch (err) {
             console.error('[VIEW-ONCE] Session ' + index + ': recovery failed:', err?.message || err);
             await conn.sendMessage(ownerJid, {
               text: '⚠️ Sierra MD detected view-once media but could not recover it: ' +
                 (err?.message || 'unknown error')
             }).catch(() => {});
+          } finally {
+            sessionState.processingViewOnce.delete(msgId);
           }
         }
       }
