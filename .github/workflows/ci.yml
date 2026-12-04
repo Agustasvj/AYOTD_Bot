@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, render-stability-upgrade]
+    branches: [main, render-stability-upgrade, automatic-recovery-menu-uptime]
   pull_request:
     branches: [main]
 
