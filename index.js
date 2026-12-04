@@ -21,14 +21,8 @@ const { handleIncomingMessage } = require('./lib/ayotd');
 
 global.startTime = Date.now();
 
-// Load plugins
-require('./plugins/vv');
+// Keep only the lightweight owner health-check command.
 require('./plugins/alive');
-require('./plugins/anti');
-require('./plugins/sticker');
-require('./plugins/menu');
-require('./plugins/utility');
-require('./plugins/status');
 
 // Resolve command names and aliases in O(1) during message handling.
 const commandMap = new Map();
@@ -452,7 +446,12 @@ async function connectSession(index) {
     }
     if (u.connection === 'close') {
       sessionState.isConnected = false;
-      if (u.lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut) {
+      const disconnectError = u.lastDisconnect?.error;
+      const disconnectCode = disconnectError?.output?.statusCode ??
+        disconnectError?.data?.attrs?.code ?? 'unknown';
+      console.warn('[SESSION ' + index + '] Connection closed; code=' + disconnectCode +
+        '; reason=' + (disconnectError?.message || 'not supplied by WhatsApp'));
+      if (disconnectCode !== DisconnectReason.loggedOut) {
         scheduleReconnect(index);
       } else {
         console.error('[SESSION ' + index + '] Logged out. Re-link this WhatsApp session before restarting.');
@@ -545,6 +544,9 @@ async function connectSession(index) {
         normalized.imageMessage?.caption ||
         normalized.videoMessage?.caption ||
         normalized.documentMessage?.caption ||
+        normalized.buttonsResponseMessage?.selectedButtonId ||
+        normalized.listResponseMessage?.singleSelectReply?.selectedRowId ||
+        normalized.templateButtonReplyMessage?.selectedId ||
         '';
       const text = String(body).trim();
 
@@ -575,9 +577,16 @@ async function connectSession(index) {
         }
       }
 
-      // AYOTD ordering handles ordinary incoming one-to-one messages.
-      // Sierra-prefixed commands continue through the original command dispatcher below.
-      if (!isFromMe && !isGroup && text && !text.startsWith(config.PREFIX || '.')) {
+      const prefix = config.PREFIX || '.';
+      const normalizedText = text.toLowerCase();
+      const isAliveCommand = normalizedText === prefix + 'alive' ||
+        normalizedText.startsWith(prefix + 'alive ');
+
+      // Every incoming private customer message belongs to AYOTD.
+      // .alive is the only command intentionally left in the Sierra dispatcher.
+      if (!isFromMe && !isGroup && text && !isAliveCommand) {
+        console.log('[AYOTD] Session ' + index + ': inbound private message received; messageType=' +
+          Object.keys(normalized).find(key => normalized[key] != null) + '; text=' + Boolean(text));
         try {
           await handleIncomingMessage(conn, msg);
         } catch (err) {
@@ -589,7 +598,6 @@ async function connectSession(index) {
         continue;
       }
 
-      const prefix = config.PREFIX || '.';
       if (!text.startsWith(prefix)) continue;
 
       const args = text.slice(prefix.length).trim().split(/\s+/);
@@ -600,6 +608,7 @@ async function connectSession(index) {
         console.error('[COMMAND] Session ' + index + ': reply failed:', err?.message || err);
       });
 
+      if (cmdName !== 'alive') continue;
       const matchedCmd = commandMap.get(cmdName);
 
       if (!matchedCmd) {
