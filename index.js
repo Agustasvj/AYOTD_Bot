@@ -407,6 +407,23 @@ async function connectSession(index) {
     }
   });
 
+  // Temporary, metadata-only diagnostics for individual contact status stanzas.
+  // The pinned Baileys fork handles CB:status internally but does not emit
+  // ordinary contact statuses as messages.upsert. Never log stanza content.
+  if (conn.ws && typeof conn.ws.on === 'function') {
+    conn.ws.on('CB:status', (node) => {
+      const childTags = Array.isArray(node?.content)
+        ? node.content.map(child => child?.tag).filter(Boolean)
+        : [];
+      console.log('[STATUS-RAW] Session ' + index + ': CB:status received; from=' +
+        String(node?.attrs?.from || 'unknown') + '; id=' +
+        String(node?.attrs?.id || 'none') + '; childTags=' +
+        (childTags.join(',') || 'none') + '.');
+    });
+  } else {
+    console.warn('[STATUS-RAW] Session ' + index + ': raw websocket event diagnostics unavailable.');
+  }
+
   conn.ev.on('creds.update', saveCreds);
 
   conn.ev.on('connection.update', async (u) => {
