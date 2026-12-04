@@ -577,7 +577,7 @@ async function connectSession(index) {
           try {
             if (deletedStatus.forwarded) {
               await conn.sendMessage(ownerJid, {
-                text: '🗑️ *Status deleted by its poster*\\nThe status was already archived in your DM before it was deleted.'
+                text: '🗑️ *Status deleted by its poster*\nThe status was already archived in your DM before it was deleted.'
               });
             } else {
               await forwardDeletedStatusToOwner(conn, deletedStatus, ownerJid, id, index);
