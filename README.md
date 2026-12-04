@@ -8,7 +8,7 @@ A multi-session WhatsApp bot built with Node.js and [Baileys](https://github.com
 - Command aliases and an automatically generated command menu.
 - Image and short-video sticker creation.
 - Automatic forwarding of supported incoming view-once photos/videos to the configured owner DM.
-- Selective private caching of statuses from explicitly approved phone-number contacts; only cached statuses later deleted by their poster are forwarded to the owner DM.
+- Selective private caching of statuses from explicitly approved phone-number contacts; only cached statuses later deleted by their poster are forwarded to the owner DM. Recovery listens for Baileys `messages.delete` and revoke-style `messages.update` events.
 - Automatic DM anti-delete and anti-edit recovery, forwarded privately to the configured owner.
 - A redesigned, emoji-rich command menu.
 - Bounded message/media caches and media download limits.
@@ -137,7 +137,7 @@ Owner-restricted commands (including `.owner`, `.anti`, `.antidelete`, and `.ant
 - Anti-delete media caching is limited to 8 MB per item and 10 cached items per session; cached records expire after five minutes. Recovered messages are sent to the configured owner DM, not the original chat.
 - Automatic view-once detection supports incoming direct and group chat photos/videos up to 12 MB and forwards them to the owner DM. Unsupported media or messages that Baileys cannot decrypt may not be recoverable.
 - Status recovery is enabled by default. `.status off` disables it and clears the current status cache; `.status on` re-enables it. The toggle resets to enabled after a restart. The approved phone-number list is stored as JSON under `AUTH_DIR` and survives restarts when that directory is on persistent storage.
-- Only statuses delivered to the bot from phone-number contacts explicitly added with `.status add` are cached privately in memory; all other senders are ignored before media download. Cached statuses are not forwarded on arrival. If WhatsApp reports that an approved contact deleted a cached status, Sierra MD forwards that copy to the owner DM. Statuses that expire normally are not sent. Sierra MD does not intentionally send a status read receipt. It cannot retrieve statuses excluded by the poster's audience/privacy settings. Contacts represented only by WhatsApp LID identifiers cannot be matched safely to a phone number and are ignored.
+- Only statuses delivered to the bot from phone-number contacts explicitly added with `.status add` are cached privately in memory; all other senders are ignored before media download. Cached statuses are not forwarded on arrival. If WhatsApp reports that an approved contact deleted a cached status, Sierra MD forwards that copy to the owner DM. Statuses that expire normally are not sent. Sierra MD does not intentionally send a status read receipt. It cannot retrieve statuses excluded by the poster's audience/privacy settings. Sender matching checks the PN and alternate-PN JID fields exposed by Baileys; unresolved LID-only senders are ignored and logged.
 - Status text and image/video updates are supported; image/video downloads are capped at 12 MB. The status cache holds up to 200 items for 24 hours in memory and is cleared when the process restarts.
 - Use recovery features only where you have the sender's consent and a legitimate reason to retain the content.
 - Sticker input is limited to 20 MB and videos to 10 seconds.
