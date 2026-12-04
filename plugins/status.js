@@ -46,6 +46,14 @@ cmd({
       return reply('ℹ️ +' + number + ' is not on your approved list.');
     }
     sessionState.approvedStatusSenders.delete(number);
+    // Revoking approval also discards any still-cached statuses from that sender.
+    for (const [statusId, cached] of sessionState.recentStatuses) {
+      const jid = String(cached?.senderJid || '');
+      if (/@(s\.whatsapp\.net|c\.us)$/.test(jid) &&
+          jid.split('@')[0].split(':')[0].replace(/\D/g, '') === number) {
+        sessionState.recentStatuses.delete(statusId);
+      }
+    }
     try {
       await saveApprovedSenders(sessionState);
     } catch (err) {
