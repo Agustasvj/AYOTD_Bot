@@ -1,3 +1,5 @@
+require('dotenv').config();
+
 const {
   default: makeWASocket,
   useMultiFileAuthState,
@@ -10,6 +12,7 @@ const {
 } = require('@whiskeysockets/baileys');
 const fs = require('fs').promises;
 const http = require('http');
+const path = require('path');
 const P = require('pino');
 const { sms } = require('./lib/msg');
 const config = require('./config');
@@ -23,6 +26,7 @@ require('./plugins/alive');
 require('./plugins/anti');
 require('./plugins/sticker');
 require('./plugins/menu');
+require('./plugins/utility');
 
 // Resolve command names and aliases in O(1) during message handling.
 const commandMap = new Map();
@@ -40,16 +44,48 @@ for (const command of commands) {
 const sessionIds = process.env.SESSION_IDS ? process.env.SESSION_IDS.split(',').map(s => s.trim()) : [];
 const ownerNumbers = process.env.OWNER_NUMBERS ? process.env.OWNER_NUMBERS.split(',').map(n => n.trim()) : [];
 
-if (sessionIds.length !== ownerNumbers.length || sessionIds.length === 0) {
+if (sessionIds.length !== ownerNumbers.length || sessionIds.length === 0 ||
+    sessionIds.some(value => !value) || ownerNumbers.some(value => !value)) {
   throw new Error('SESSION_IDS and OWNER_NUMBERS must be provided and match in length.');
 }
 
-const sessions = [];
+const sessions = new Map();
+const reconnectTimers = new Map();
+const reconnectAttempts = new Map();
+const connectingSessions = new Set();
+
+function scheduleReconnect(index) {
+  if (reconnectTimers.has(index)) return;
+  const attempt = (reconnectAttempts.get(index) || 0) + 1;
+  reconnectAttempts.set(index, attempt);
+  const delay = Math.min(30000, 2000 * (2 ** Math.min(attempt - 1, 4)));
+  console.warn('[SESSION ' + index + '] Reconnecting in ' + Math.round(delay / 1000) + 's (attempt ' + attempt + ')');
+  const timer = setTimeout(() => {
+    reconnectTimers.delete(index);
+    connectSession(index).catch(err => {
+      console.error('[SESSION ' + index + '] Reconnect failed:', err?.stack || err);
+      scheduleReconnect(index);
+    });
+  }, delay);
+  reconnectTimers.set(index, timer);
+}
+
+function pruneCache(map, maxAgeMs, maxEntries) {
+  const now = Date.now();
+  for (const [key, value] of map) {
+    if (!value?.ts || now - value.ts > maxAgeMs) map.delete(key);
+  }
+  while (map.size > maxEntries) map.delete(map.keys().next().value);
+}
 
 async function connectSession(index) {
+  if (connectingSessions.has(index)) return;
+  connectingSessions.add(index);
+  try {
   const sessionId = sessionIds[index];
   const ownerNumber = ownerNumbers[index];
-  const sessionPath = `./temp/auth/session_${index}`;
+  const authRoot = process.env.AUTH_DIR || path.join(process.cwd(), 'temp', 'auth');
+  const sessionPath = path.join(authRoot, 'session_' + index);
 
   // msgStore lets Baileys re-decrypt messages on retry — fixes 'waiting for this message'
   const msgStore = new Map();
@@ -152,6 +188,12 @@ async function connectSession(index) {
 
   conn.ev.on('connection.update', async (u) => {
     if (u.connection === 'open') {
+      const pendingReconnect = reconnectTimers.get(index);
+      if (pendingReconnect) {
+        clearTimeout(pendingReconnect);
+        reconnectTimers.delete(index);
+      }
+      reconnectAttempts.delete(index);
       if (!sessionState.isConnected) {
         console.log(`Session ${index} (${ownerNumber}) connected`);
         sessionState.isConnected = true;
@@ -171,7 +213,9 @@ async function connectSession(index) {
     if (u.connection === 'close') {
       sessionState.isConnected = false;
       if (u.lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut) {
-        setTimeout(() => connectSession(index), 2000);
+        scheduleReconnect(index);
+      } else {
+        console.error('[SESSION ' + index + '] Logged out. Re-link this WhatsApp session before restarting.');
       }
     }
   });
@@ -181,6 +225,7 @@ async function connectSession(index) {
     for (const incoming of mek.messages || []) {
       if (incoming.key?.id && incoming.message) {
         msgStore.set(incoming.key.id, incoming.message);
+        while (msgStore.size > 1000) msgStore.delete(msgStore.keys().next().value);
         setTimeout(() => msgStore.delete(incoming.key.id), 300000);
       }
 
@@ -230,6 +275,8 @@ async function connectSession(index) {
 
       if (!isGroup) {
         sessionState.recentMessages.set(msgId, { from, content: text, ts: Date.now() });
+        pruneCache(sessionState.recentMessages, 5 * 60 * 1000, 500);
+        pruneCache(sessionState.recentMedia, 5 * 60 * 1000, 10);
 
         if (sessionState.ANTI.antidelete.enabled &&
             (normalized.imageMessage || normalized.videoMessage)) {
@@ -237,9 +284,16 @@ async function connectSession(index) {
           const node = normalized.imageMessage || normalized.videoMessage;
           try {
             const stream = await downloadContentFromMessage(node, type);
-            let buffer = Buffer.from([]);
-            for await (const chunk of stream) buffer = Buffer.concat([buffer, chunk]);
-            sessionState.recentMedia.set(msgId, { type, buffer, caption: node.caption || '' });
+            const chunks = [];
+            let total = 0;
+            for await (const chunk of stream) {
+              total += chunk.length;
+              if (total > 8 * 1024 * 1024) throw new Error('Media exceeds the 8 MB anti-delete cache limit.');
+              chunks.push(chunk);
+            }
+            const buffer = Buffer.concat(chunks, total);
+            sessionState.recentMedia.set(msgId, { type, buffer, caption: node.caption || '', ts: Date.now() });
+            pruneCache(sessionState.recentMedia, 5 * 60 * 1000, 10);
           } catch (err) {
             console.error('[ANTI-DELETE] Session ' + index + ': media cache failed:', err?.message || err);
           }
@@ -340,20 +394,57 @@ async function connectSession(index) {
     }
   });
 
-  sessions.push({ conn, ownerNumber, sessionState });
+  sessions.set(index, { conn, ownerNumber, sessionState });
   return conn;
+  } finally {
+    connectingSessions.delete(index);
+  }
 }
 
 async function startAllSessions() {
-  await Promise.all(sessionIds.map((_, i) => connectSession(i)));
-  console.log('All sessions started.');
+  await Promise.all(sessionIds.map((_, i) => connectSession(i).catch(err => {
+    console.error('[SESSION ' + i + '] Initial connection failed:', err?.stack || err);
+    scheduleReconnect(i);
+  })));
+  console.log('Session startup attempted.');
 }
 
 setTimeout(startAllSessions, 4000);
 
-http.createServer((_, res) => {
-  res.writeHead(200);
-  res.end('Sierra MD running');
-}).listen(process.env.PORT || 10000, '0.0.0.0');
+const server = http.createServer((req, res) => {
+  if (req.url === '/health') {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({
+      status: 'ok',
+      service: 'Sierra MD',
+      uptime: Math.floor(process.uptime()),
+      sessions: sessions.size
+    }));
+  }
+  res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end('Sierra MD is running');
+});
 
-process.on('unhandledRejection', console.error);
+server.listen(Number(process.env.PORT) || 10000, '0.0.0.0', () => {
+  console.log('HTTP health server listening on port ' + server.address().port);
+});
+
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log('[PROCESS] ' + signal + ' received; closing WhatsApp sessions...');
+  for (const timer of reconnectTimers.values()) clearTimeout(timer);
+  reconnectTimers.clear();
+  await Promise.allSettled(Array.from(sessions.values()).map(({ conn }) => conn?.end?.(new Error('Process shutdown'))));
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(1), 10000).unref();
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('unhandledRejection', error => console.error('[UNHANDLED REJECTION]', error));
+process.on('uncaughtException', error => {
+  console.error('[UNCAUGHT EXCEPTION]', error);
+  shutdown('uncaughtException');
+});
