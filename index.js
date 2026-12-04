@@ -126,8 +126,8 @@ async function cacheStatusForRecovery(conn, incoming, sessionState, ownerJid, in
   // Match only phone-number JIDs. LID-only identities cannot safely be mapped to a phone number.
   const senderJid = incoming.key.participantPn || incoming.key.participant || '';
   const senderAddress = String(senderJid).split('@')[0].split(':')[0];
-  const senderNumber = /@(s\\.whatsapp\\.net|c\\.us)$/.test(String(senderJid))
-    ? senderAddress.replace(/\\D/g, '') : '';
+  const senderNumber = /@(s\.whatsapp\.net|c\.us)$/.test(String(senderJid))
+    ? senderAddress.replace(/\D/g, '') : '';
   if (!senderNumber || !sessionState.approvedStatusSenders.has(senderNumber)) return;
   const text = normalized.conversation ||
     normalized.extendedTextMessage?.text ||
@@ -240,9 +240,9 @@ async function forwardViewOnceToOwner(conn, rawMsg, ownerJid, index) {
 
   await conn.sendMessage(ownerJid, {
     [mediaType]: Buffer.concat(chunks, total),
-    caption: '👁️ *Automatic view-once recovery*\\n' +
-      '📩 *Sender:* ' + (sender ? '+' + sender : 'Unknown') + '\\n' +
-      '💬 *Source:* ' + source + '\\n' +
+    caption: '👁️ *Automatic view-once recovery*\n' +
+      '📩 *Sender:* ' + (sender ? '+' + sender : 'Unknown') + '\n' +
+      '💬 *Source:* ' + source + '\n' +
       '_Forwarded automatically to your Sierra MD owner DM._'
   });
   console.log('[VIEW-ONCE] Session ' + index + ': forwarded ' + mediaType + ' from ' + sender + ' to owner DM.');
@@ -292,7 +292,7 @@ async function connectSession(index) {
     const savedSenders = JSON.parse(await fs.readFile(statusAllowlistPath, 'utf-8'));
     if (Array.isArray(savedSenders)) {
       for (const value of savedSenders) {
-        const number = String(value).replace(/\\D/g, '');
+        const number = String(value).replace(/\D/g, '');
         if (number.length >= 7 && number.length <= 15) sessionState.approvedStatusSenders.add(number);
       }
     }
