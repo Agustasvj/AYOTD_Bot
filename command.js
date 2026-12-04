@@ -7,7 +7,7 @@ function cmd(info, func) {
   if (!info.desc) info.desc = '';
   if (!data.fromMe) data.fromMe = false;
   if (!info.category) data.category = 'misc';
-  if (info.category === 'owner') data.restrictToOwner = true; // Explicit owner category
+  if (info.category === 'owner' || info.fromMe) data.restrictToOwner = true; // Owner-only commands
   if (!info.filename) data.filename = 'Not Provided';
   commands.push(data);
   return data;

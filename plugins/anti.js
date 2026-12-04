@@ -3,7 +3,7 @@ const { cmd } = require('../command');
 cmd({
   pattern: 'anti',
   desc: 'Check and control anti-delete / anti-edit (DM only)',
-  category: 'main',
+  category: 'owner',
   filename: __filename
 }, async (conn, mek, m, { reply, sessionState }) => {
   await reply(
@@ -20,7 +20,7 @@ cmd({
   pattern: 'antidelete',
   alias: ['antid'],
   desc: 'Toggle anti-delete (recovers deleted messages/media in DMs)',
-  category: 'main',
+  category: 'owner',
   filename: __filename
 }, async (conn, mek, m, { args, reply, sessionState }) => {
   const state = (args[0] || '').toLowerCase();
@@ -35,7 +35,7 @@ cmd({
   pattern: 'antiedit',
   alias: ['antie'],
   desc: 'Toggle anti-edit (shows changes in DMs)',
-  category: 'main',
+  category: 'owner',
   filename: __filename
 }, async (conn, mek, m, { args, reply, sessionState }) => {
   const state = (args[0] || '').toLowerCase();

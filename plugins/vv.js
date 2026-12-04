@@ -1,10 +1,12 @@
 const { cmd } = require('../command');
 const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
 
+const MAX_VIEW_ONCE_BYTES = 12 * 1024 * 1024;
+
 cmd({
   pattern: 'vv',
-  desc: 'Decrypt a view-once photo or video and send it to your DM',
-  category: 'media',
+  desc: 'Forward supported view-once media to the owner (owner only)',
+  category: 'owner',
   filename: __filename
 },
 async (conn, mek, m, { from, reply, ownerJid }) => {
@@ -41,10 +43,17 @@ async (conn, mek, m, { from, reply, ownerJid }) => {
     }
 
     const stream = await downloadContentFromMessage(media, mediaType);
-    let buffer = Buffer.from([]);
+    const chunks = [];
+    let total = 0;
     for await (const chunk of stream) {
-      buffer = Buffer.concat([buffer, chunk]);
+      total += chunk.length;
+      if (total > MAX_VIEW_ONCE_BYTES) {
+        throw new Error('Media exceeds the 12 MB recovery limit.');
+      }
+      chunks.push(chunk);
     }
+    if (!total) throw new Error('The media download was empty.');
+    const buffer = Buffer.concat(chunks, total);
 
     // Send to owner's DM, not back to the original chat
     const destination = ownerJid || from;
@@ -52,10 +61,6 @@ async (conn, mek, m, { from, reply, ownerJid }) => {
       [mediaType]: buffer,
       caption: '👁️ *View-once media recovered!*\n\n*Sierra MD* | Powered by Sierra Tech'
     }, { quoted: mek });
-
-    // If it was triggered from a group or different chat, acknowledge there too
-    if (destination !== from) {
-    }
 
   } catch (e) {
     console.error('[VV Error]', e.message);
