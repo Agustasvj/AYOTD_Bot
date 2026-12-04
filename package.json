@@ -6,7 +6,7 @@
   "license": "MIT",
   "scripts": {
     "start": "node index.js",
-    "check": "node --check index.js && node --check command.js && node --check config.js && node --check lib/database.js && node --check lib/msg.js && node --check plugins/alive.js && node --check plugins/anti.js && node --check plugins/menu.js && node --check plugins/sticker.js && node --check plugins/vv.js && node --check plugins/utility.js"
+    "check": "node --check index.js && node --check command.js && node --check config.js && node --check lib/database.js && node --check lib/msg.js && node --check plugins/alive.js && node --check plugins/anti.js && node --check plugins/menu.js && node --check plugins/sticker.js && node --check plugins/vv.js && node --check plugins/utility.js && node --check plugins/status.js"
   },
   "engines": {
     "node": ">=24.22.1 <25"

@@ -8,6 +8,7 @@ A multi-session WhatsApp bot built with Node.js and [Baileys](https://github.com
 - Command aliases and an automatically generated command menu.
 - Image and short-video sticker creation.
 - Automatic forwarding of supported incoming view-once photos/videos to the configured owner DM.
+- Automatic archiving of WhatsApp statuses delivered to the bot account, with status read receipts withheld by Sierra MD.
 - Automatic DM anti-delete and anti-edit recovery, forwarded privately to the configured owner.
 - A redesigned, emoji-rich command menu.
 - Bounded message/media caches and media download limits.
@@ -122,14 +123,19 @@ The prefix defaults to `.`.
 | `.anti` | Show anti-delete and anti-edit status |
 | `.antidelete on/off` | Toggle DM anti-delete |
 | `.antiedit on/off` | Toggle DM anti-edit |
+| `.status` | Show status archive settings (owner only) |
+| `.status on/off` | Enable or disable automatic status archiving (owner only) |
 
-Owner-restricted commands (including `.owner`, `.anti`, `.antidelete`, and `.antiedit`) are marked in their command metadata and enforced by the message handler. Supported incoming view-once photos/videos are detected automatically and forwarded to the owner DM; no `.vv` command is required. A hidden `.vv` command remains as an optional manual fallback. Group recovery is intentionally disabled.
+Owner-restricted commands (including `.owner`, `.anti`, `.antidelete`, and `.antiedit`) are marked in their command metadata and enforced by the message handler. Supported incoming view-once photos/videos are detected automatically and forwarded to the owner DM; no `.vv` command is required. A hidden `.vv` command remains as an optional manual fallback. Automatic detection also checks group messages and forwards supported media to the owner DM.
 
 ## Stability and operational notes
 
 - Reconnect attempts use exponential backoff, capped at 30 seconds.
 - Anti-delete media caching is limited to 8 MB per item and 10 cached items per session; cached records expire after five minutes. Recovered messages are sent to the configured owner DM, not the original chat.
-- Automatic view-once detection supports incoming DM photos/videos up to 12 MB and forwards them to the owner DM. Unsupported media or messages that Baileys cannot decrypt may not be recoverable.
+- Automatic view-once detection supports incoming direct and group chat photos/videos up to 12 MB and forwards them to the owner DM. Unsupported media or messages that Baileys cannot decrypt may not be recoverable.
+- Status archive is enabled by default. `.status off` disables it for the current process; `.status on` re-enables it. The setting resets to enabled after a restart.
+- Statuses are forwarded to the owner DM as soon as WhatsApp delivers them to the bot. This preserves a copy before a later deletion; the deletion event may also produce a notification. Sierra MD does not send a status read receipt. It cannot retrieve statuses excluded by the poster's audience/privacy settings.
+- Status text and image/video updates are supported; image/video downloads are capped at 12 MB. The status cache holds up to 200 items for 24 hours in memory and is cleared when the process restarts.
 - Use recovery features only where you have the sender's consent and a legitimate reason to retain the content.
 - Sticker input is limited to 20 MB and videos to 10 seconds.
 - Render health checks use `/health`; the JSON response includes connected and configured WhatsApp session counts. `/ready` returns HTTP 503 when no WhatsApp session is connected. Use `/ready` when checking bot connectivity and `/health` for a simple uptime ping.
@@ -158,6 +164,12 @@ Owner-restricted commands (including `.owner`, `.anti`, `.antidelete`, and `.ant
 ├── render.yaml
 └── temp/
 ```
+
+## Status archive
+
+Statuses delivered to the bot's WhatsApp account are forwarded to the configured owner DM as soon as they arrive. Sierra MD does not call `readMessages` for statuses, so it does not intentionally send a status-view receipt. This does not bypass WhatsApp audience controls: statuses hidden from the bot account cannot be fetched. The in-memory cache is limited to 200 items and 24 hours, and is lost when the process restarts. Image/video status media is limited to 12 MB.
+
+Use `.status off` to stop archiving and `.status on` to resume it. This toggle is currently session-memory only and resets to enabled after a restart.
 
 ## Security
 
