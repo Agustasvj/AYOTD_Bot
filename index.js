@@ -27,6 +27,7 @@ require('./plugins/anti');
 require('./plugins/sticker');
 require('./plugins/menu');
 require('./plugins/utility');
+require('./plugins/status');
 
 // Resolve command names and aliases in O(1) during message handling.
 const commandMap = new Map();
