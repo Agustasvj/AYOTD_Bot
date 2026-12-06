@@ -1,6 +1,7 @@
 const { cmd } = require('../command');
 const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
 const { uploadMenuImage, MAX_BYTES } = require('../lib/storage');
+const config = require('../config');
 
 // Looks for a picture in the message itself (sent with .tourl as its caption) or in the message
 // that was replied to. Returns { node, type } or null.
@@ -38,7 +39,8 @@ async function handleToUrl(message, reply, deps = {}) {
 
   const found = findImage(message);
   if (!found) {
-    return reply('📎 Reply to a picture with *.tourl* and I will give you a link you can paste into a menu item.\n\nYou can also send a picture with *.tourl* as its caption.');
+    const command = `${config.prefix}tourl`;
+    return reply(`📎 Reply to a picture with *${command}* and I will give you a link you can paste into a menu item.\n\nYou can also send a picture with *${command}* as its caption.`);
   }
   if (Number(found.node.fileLength) > MAX_BYTES) {
     return reply('⚠️ That picture is larger than ' + MAX_BYTES / 1024 / 1024 + ' MB. Please send a smaller one.');

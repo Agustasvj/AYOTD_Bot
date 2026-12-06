@@ -583,7 +583,7 @@ async function connectSession(index) {
         }
       }
 
-      const prefix = config.PREFIX || '.';
+      const prefix = config.prefix.toLowerCase();
       const normalizedText = text.toLowerCase();
       const prefixedName = normalizedText.startsWith(prefix)
         ? normalizedText.slice(prefix.length).trim().split(/\s+/)[0]
@@ -606,7 +606,7 @@ async function connectSession(index) {
         continue;
       }
 
-      if (!text.startsWith(prefix)) continue;
+      if (!normalizedText.startsWith(prefix)) continue;
 
       const args = text.slice(prefix.length).trim().split(/\s+/);
       const cmdName = (args.shift() || '').toLowerCase();

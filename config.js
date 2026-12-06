@@ -10,7 +10,27 @@ const ownerNumbers = (process.env.OWNER_NUMBERS || '')
   .map((value) => value.replace(/\D/g, ''))
   .filter(Boolean);
 
+// Prefix for owner commands typed in chat (.alive, .tourl). Set PREFIX in your deployment settings
+// to something unique (for example "!" or "ay.") so it cannot clash with another bot on the same account.
+function readPrefix() {
+  const value = String(process.env.PREFIX === undefined ? '.' : process.env.PREFIX).trim();
+  if (value && value.length <= 5 && !/\s/.test(value)) return value;
+  console.warn('[AYOTD] PREFIX must be 1-5 characters with no spaces; using "." instead.');
+  return '.';
+}
+
+// Prefix added to the ids of our WhatsApp buttons, so a tap is only ever read as ours and never
+// confused with a button from another bot. Letters, numbers and _ . : - are allowed.
+function readButtonPrefix() {
+  const value = String(process.env.BUTTON_PREFIX === undefined ? 'ayotd:' : process.env.BUTTON_PREFIX).trim();
+  if (value && /^[A-Za-z0-9_.:-]{1,12}$/.test(value)) return value;
+  console.warn('[AYOTD] BUTTON_PREFIX must be 1-12 letters, numbers or _ . : - ; using "ayotd:" instead.');
+  return 'ayotd:';
+}
+
 const config = {
+  prefix: readPrefix(),
+  buttonPrefix: readButtonPrefix(),
   supabaseUrl: process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '',
   supabaseServiceKey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
   sessionIds,
