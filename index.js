@@ -17,12 +17,15 @@ const P = require('pino');
 const { sms } = require('./lib/msg');
 const config = require('./config');
 const { commands } = require('./command');
-const { handleIncomingMessage } = require('./lib/ayotd');
+const { handleIncomingMessage, senderPhone, interactiveReplyId } = require('./lib/ayotd');
 
 global.startTime = Date.now();
 
-// Keep only the lightweight owner health-check command.
+// Only these prefixed commands exist. .alive is a health check; .tourl turns a replied-to picture
+// into a link for menu items. Both can be used by the owner(s) only (.alive is open to everyone).
 require('./plugins/alive');
+require('./plugins/tourl');
+const ENABLED_COMMANDS = new Set(['alive', 'tourl']);
 
 // Resolve command names and aliases in O(1) during message handling.
 const commandMap = new Map();
@@ -539,6 +542,7 @@ async function connectSession(index) {
         normalized.buttonsResponseMessage?.selectedButtonId ||
         normalized.listResponseMessage?.singleSelectReply?.selectedRowId ||
         normalized.templateButtonReplyMessage?.selectedId ||
+        interactiveReplyId(normalized) ||
         '';
       const text = String(body).trim();
 
@@ -581,12 +585,14 @@ async function connectSession(index) {
 
       const prefix = config.PREFIX || '.';
       const normalizedText = text.toLowerCase();
-      const isAliveCommand = normalizedText === prefix + 'alive' ||
-        normalizedText.startsWith(prefix + 'alive ');
+      const prefixedName = normalizedText.startsWith(prefix)
+        ? normalizedText.slice(prefix.length).trim().split(/\s+/)[0]
+        : '';
+      const isEnabledCommand = ENABLED_COMMANDS.has(prefixedName);
 
       // Every incoming private customer message belongs to AYOTD.
-      // .alive is the only command intentionally left in the Sierra dispatcher.
-      if (!isFromMe && !isGroup && text && !isAliveCommand) {
+      // Only the commands in ENABLED_COMMANDS go to the Sierra dispatcher below.
+      if (!isFromMe && !isGroup && text && !isEnabledCommand) {
         console.log('[AYOTD] Session ' + index + ': inbound private message received; messageType=' +
           Object.keys(normalized).find(key => normalized[key] != null) + '; text=' + Boolean(text));
         try {
@@ -610,7 +616,7 @@ async function connectSession(index) {
         console.error('[COMMAND] Session ' + index + ': reply failed:', err?.message || err);
       });
 
-      if (cmdName !== 'alive') continue;
+      if (!ENABLED_COMMANDS.has(cmdName)) continue;
       const matchedCmd = commandMap.get(cmdName);
 
       if (!matchedCmd) {
@@ -620,8 +626,10 @@ async function connectSession(index) {
 
       const senderJid = isGroup ? (msg.key.participant || '') : from;
       const ownerDigits = ownerNumber.replace(/[^0-9]/g, '');
-      const isOwner = isFromMe || senderJid === ownerJid ||
-        senderJid.split('@')[0].split(':')[0] === ownerDigits;
+      // Customers can arrive as @lid ids, so compare the real phone number as well.
+      const senderDigits = (senderPhone(msg) || senderJid.split('@')[0].split(':')[0]).replace(/\D/g, '');
+      const isOwner = isFromMe || senderJid === ownerJid || senderDigits === ownerDigits ||
+        ownerNumbers.some((number) => number.replace(/\D/g, '') === senderDigits);
 
       if (matchedCmd.restrictToOwner && !isOwner) {
         await replyFn('⛔ This command is restricted to the bot owner.');

@@ -6,7 +6,7 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "check": "node --check index.js && node --check command.js && node --check config.js && node --check lib/ayotd.js && node --check lib/msg.js && node --check plugins/alive.js"
+    "check": "node --check index.js && node --check command.js && node --check config.js && node --check lib/ayotd.js && node --check lib/msg.js && node --check plugins/alive.js && node --check plugins/tourl.js && node --check lib/storage.js"
   },
   "engines": {
     "node": ">=24.22.1 <25"
